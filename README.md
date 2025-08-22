@@ -65,3 +65,78 @@ An OBD-II simulator implementation for STM32F4 microcontrollers using CAN1 inter
    - Adjust CAN baud rate if needed
 
 4. Build and flash to target device
+
+## Usage
+
+### Basic Operation
+
+1. Connect CAN interface to OBD-II port or CAN analyzer
+2. Power up the STM32 board
+3. The simulator will automatically respond to OBD-II requests
+
+### UART Commands
+
+Connect to the UART interface (default 115200 baud) to send commands:
+
+| Command | Description                     |
+|---------|---------------------------------|
+| `s`     | Show current simulator status   |
+| `r`     | Reset all simulated values      |
+| `d`     | Toggle dynamic simulation      |
+| `v`     | Print CAN bus configuration    |
+| `h`     | Show help menu                 |
+
+### Supported OBD-II PIDs
+
+The simulator currently supports these Mode 01 PIDs:
+
+- 0x04 - Calculated engine load
+- 0x05 - Engine coolant temperature
+- 0x0C - Engine RPM
+- 0x0D - Vehicle speed
+- 0x11 - Throttle position
+- 0x1F - Run time since engine start
+- 0x2F - Fuel level input
+- 0x46 - Ambient air temperature
+
+## Configuration
+
+Modify `obd2.h` to adjust:
+
+```c
+// CAN Bus Settings
+#define CAN_PRESCALER     4
+#define CAN_BS1          CAN_BS1_8TQ
+#define CAN_BS2          CAN_BS2_7TQ
+
+// Simulation Parameters
+#define SIM_ENGINE_IDLE_RPM     800
+#define SIM_ENGINE_MAX_RPM      6000
+#define SIM_MAX_SPEED_KPH       180
+```
+
+## Example Output
+
+```
+OBD-II Simulator Ready
+CAN Bus: 500 kbps
+Engine: IDLE
+Supported PIDs: 01-20, 21-40, 41-60
+
+> Received OBD request: 7DF [02 01 0C 00 00 00 00 00]
+> Responding with: 7E8 [04 41 0C 0B B8]
+```
+
+## License
+
+This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
+
+## Contributing
+
+Contributions are welcome! Please open an issue or pull request for any improvements.
+
+## Acknowledgments
+
+- STMicroelectronics for STM32Cube libraries
+- SAE International for OBD-II standards
+- CAN in Automation (CiA) for CAN specifications

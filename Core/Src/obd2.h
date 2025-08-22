@@ -50,7 +50,12 @@ int OBD2_ProcessRequest(CAN_RxHeaderTypeDef *rx_header, uint8_t *rx_data);
 void OBD2_SendResponse(uint8_t service_id, uint8_t pid, uint8_t *data, uint8_t data_len);
 void OBD2_SimulateData(void);
 void Send_OBD2_Request(uint8_t pid);
-void OBD2_Print();
+void Print_Simulator_Status();
+void Handle_UART_Command(uint8_t cmd);
+
+//used for debug
+void Send_Test_Requests();
+extern int Do_Send_Test;
 
 #endif /* CAN_OBD2_H */
 

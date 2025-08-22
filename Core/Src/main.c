@@ -112,17 +112,25 @@ int main(void)
   // Start UART reception
   HAL_UART_Receive_IT(&huart1, uart_rx_buffer, 1);
 
-  // Send welcome message
-  printf("\r\nOBD-II Simulator\r\nCAN Interface Ready\r\n");
-  printf("Send 'h' for help\r\n");
   // Initialize OBD-II simulator
   OBD2_Init();
+
+
+
+  // Send welcome message
+  Print_Simulator_Status();
+
   /* USER CODE END 2 */
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
   while (1)
   {
+	  if(Do_Send_Test)
+	  {
+		  Do_Send_Test = 0;
+		  Send_Test_Requests();
+	  }
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
@@ -282,34 +290,39 @@ static void MX_GPIO_Init(void)
   */
 void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart) {
     if (huart == &huart1) {
-        switch (uart_rx_buffer[0]) {
-            case 'r': // Engine RPM
-                Send_OBD2_Request(OBD2_PID_ENGINE_RPM);
-                break;
-            case 's': // Vehicle Speed
-                Send_OBD2_Request(OBD2_PID_VEHICLE_SPEED);
-                break;
-            case 't': // Coolant Temp
-                Send_OBD2_Request(OBD2_PID_COOLANT_TEMP);
-                break;
-            case 'p': // Throttle Position
-                Send_OBD2_Request(OBD2_PID_THROTTLE_POSITION);
-                break;
-            case 'h': // Help
-                HAL_UART_Transmit(&huart1, (uint8_t*)"\r\nOBD-II Commands:\r\n", 18, HAL_MAX_DELAY);
-                HAL_UART_Transmit(&huart1, (uint8_t*)"r - Engine RPM\r\n", 16, HAL_MAX_DELAY);
-                HAL_UART_Transmit(&huart1, (uint8_t*)"s - Vehicle Speed\r\n", 19, HAL_MAX_DELAY);
-                HAL_UART_Transmit(&huart1, (uint8_t*)"t - Coolant Temp\r\n", 18, HAL_MAX_DELAY);
-                HAL_UART_Transmit(&huart1, (uint8_t*)"p - Throttle Position\r\n", 23, HAL_MAX_DELAY);
-                break;
-            case '\r': //
-            case ' ': //
-            	OBD2_Print();
-                break;
-            default:
-                HAL_UART_Transmit(&huart1, (uint8_t*)"Unknown command\r\n", 17, HAL_MAX_DELAY);
-                break;
-        }
+
+
+    	Handle_UART_Command(uart_rx_buffer[0]);
+
+
+//        switch (uart_rx_buffer[0]) {
+//            case 'r': // Engine RPM
+//                Send_OBD2_Request(OBD2_PID_ENGINE_RPM);
+//                break;
+//            case 's': // Vehicle Speed
+//                Send_OBD2_Request(OBD2_PID_VEHICLE_SPEED);
+//                break;
+//            case 't': // Coolant Temp
+//                Send_OBD2_Request(OBD2_PID_COOLANT_TEMP);
+//                break;
+//            case 'p': // Throttle Position
+//                Send_OBD2_Request(OBD2_PID_THROTTLE_POSITION);
+//                break;
+//            case 'h': // Help
+//                HAL_UART_Transmit(&huart1, (uint8_t*)"\r\nOBD-II Commands:\r\n", 18, HAL_MAX_DELAY);
+//                HAL_UART_Transmit(&huart1, (uint8_t*)"r - Engine RPM\r\n", 16, HAL_MAX_DELAY);
+//                HAL_UART_Transmit(&huart1, (uint8_t*)"s - Vehicle Speed\r\n", 19, HAL_MAX_DELAY);
+//                HAL_UART_Transmit(&huart1, (uint8_t*)"t - Coolant Temp\r\n", 18, HAL_MAX_DELAY);
+//                HAL_UART_Transmit(&huart1, (uint8_t*)"p - Throttle Position\r\n", 23, HAL_MAX_DELAY);
+//                break;
+//            case '\r': //
+//            case ' ': //
+//            	OBD2_Print();
+//                break;
+//            default:
+//                HAL_UART_Transmit(&huart1, (uint8_t*)"Unknown command\r\n", 17, HAL_MAX_DELAY);
+//                break;
+//        }
 
         // Restart UART reception
         HAL_UART_Receive_IT(&huart1, uart_rx_buffer, 1);

@@ -267,7 +267,7 @@ void OBD2_SimulateData(void) {
 void HAL_CAN_RxFifo0MsgPendingCallback(CAN_HandleTypeDef *hcan) {
     if (hcan == &hcan1) {
 
-
+    	HAL_GPIO_WritePin(LD4_GPIO_Port, LD4_Pin, GPIO_PIN_RESET);
         HAL_CAN_GetRxMessage(hcan, CAN_RX_FIFO0, &rx_header, rx_data);
         int Err = OBD2_ProcessRequest(&rx_header, rx_data);
 
@@ -276,7 +276,7 @@ void HAL_CAN_RxFifo0MsgPendingCallback(CAN_HandleTypeDef *hcan) {
 //        	printf("Request Error: %d\r\n");
 //        else
 //        	printf("Request %x OK\r\n", rx_data[2]);
-
+        HAL_GPIO_WritePin(LD4_GPIO_Port, LD4_Pin, GPIO_PIN_SET);
 
     }
 }

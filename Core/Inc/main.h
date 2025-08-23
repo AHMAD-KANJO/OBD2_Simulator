@@ -57,10 +57,14 @@ void Error_Handler(void);
 /* USER CODE END EFP */
 
 /* Private defines -----------------------------------------------------------*/
-#define LD1_Pin GPIO_PIN_13
-#define LD1_GPIO_Port GPIOG
-#define LD2_Pin GPIO_PIN_14
-#define LD2_GPIO_Port GPIOG
+#define LD1_Pin GPIO_PIN_0
+#define LD1_GPIO_Port GPIOC
+#define LD2_Pin GPIO_PIN_1
+#define LD2_GPIO_Port GPIOC
+#define LD3_Pin GPIO_PIN_2
+#define LD3_GPIO_Port GPIOC
+#define LD4_Pin GPIO_PIN_3
+#define LD4_GPIO_Port GPIOC
 
 /* USER CODE BEGIN Private defines */
 

@@ -45,6 +45,7 @@
 CAN_HandleTypeDef hcan1;
 
 UART_HandleTypeDef huart1;
+UART_HandleTypeDef huart2;
 
 /* USER CODE BEGIN PV */
 uint32_t Counter = 0;
@@ -56,6 +57,7 @@ void SystemClock_Config(void);
 static void MX_GPIO_Init(void);
 static void MX_USART1_UART_Init(void);
 static void MX_CAN1_Init(void);
+static void MX_USART2_UART_Init(void);
 /* USER CODE BEGIN PFP */
 
 /* USER CODE END PFP */
@@ -67,7 +69,7 @@ int _write(int fd, char *ptr, int len) {
     HAL_StatusTypeDef hstatus;
 
     if (fd == 1 || fd == 2) {
-        hstatus = HAL_UART_Transmit(&huart1, (uint8_t*) ptr, len, HAL_MAX_DELAY);
+        hstatus = HAL_UART_Transmit(&huart2, (uint8_t*) ptr, len, HAL_MAX_DELAY);
         if (hstatus == HAL_OK)
             return len;
         else
@@ -108,9 +110,12 @@ int main(void)
   MX_GPIO_Init();
   MX_USART1_UART_Init();
   MX_CAN1_Init();
+  MX_USART2_UART_Init();
   /* USER CODE BEGIN 2 */
+
+  uint32_t previousTick = 0;
   // Start UART reception
-  HAL_UART_Receive_IT(&huart1, uart_rx_buffer, 1);
+  HAL_UART_Receive_IT(&huart2, uart_rx_buffer, 1);
 
   // Initialize OBD-II simulator
   OBD2_Init();
@@ -131,6 +136,23 @@ int main(void)
 		  Do_Send_Test = 0;
 		  Send_Test_Requests();
 	  }
+
+	    /* Get current tick */
+	    uint32_t currentTick = HAL_GetTick();
+
+	    /* Check if it's time to toggle LED */
+	    if (currentTick - previousTick >= 500)
+	    {
+	      /* Toggle LED */
+	      HAL_GPIO_TogglePin(LD1_GPIO_Port, LD1_Pin);
+
+	      /* Update previous tick */
+	      previousTick = currentTick;
+
+	      //HAL_GPIO_WritePin(LD3_GPIO_Port, LD3_Pin, GPIO_PIN_SET);
+	    }
+
+	  //HAL_GPIO_WritePin(GPIOC, LD1_Pin|LD2_Pin|LD3_Pin|LD4_Pin, GPIO_PIN_SET);
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
@@ -159,7 +181,7 @@ void SystemClock_Config(void)
   RCC_OscInitStruct.HSEState = RCC_HSE_ON;
   RCC_OscInitStruct.PLL.PLLState = RCC_PLL_ON;
   RCC_OscInitStruct.PLL.PLLSource = RCC_PLLSOURCE_HSE;
-  RCC_OscInitStruct.PLL.PLLM = 4;
+  RCC_OscInitStruct.PLL.PLLM = 5;
   RCC_OscInitStruct.PLL.PLLN = 72;
   RCC_OscInitStruct.PLL.PLLP = RCC_PLLP_DIV2;
   RCC_OscInitStruct.PLL.PLLQ = 3;
@@ -254,6 +276,39 @@ static void MX_USART1_UART_Init(void)
 }
 
 /**
+  * @brief USART2 Initialization Function
+  * @param None
+  * @retval None
+  */
+static void MX_USART2_UART_Init(void)
+{
+
+  /* USER CODE BEGIN USART2_Init 0 */
+
+  /* USER CODE END USART2_Init 0 */
+
+  /* USER CODE BEGIN USART2_Init 1 */
+
+  /* USER CODE END USART2_Init 1 */
+  huart2.Instance = USART2;
+  huart2.Init.BaudRate = 115200;
+  huart2.Init.WordLength = UART_WORDLENGTH_8B;
+  huart2.Init.StopBits = UART_STOPBITS_1;
+  huart2.Init.Parity = UART_PARITY_NONE;
+  huart2.Init.Mode = UART_MODE_TX_RX;
+  huart2.Init.HwFlowCtl = UART_HWCONTROL_NONE;
+  huart2.Init.OverSampling = UART_OVERSAMPLING_16;
+  if (HAL_UART_Init(&huart2) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  /* USER CODE BEGIN USART2_Init 2 */
+
+  /* USER CODE END USART2_Init 2 */
+
+}
+
+/**
   * @brief GPIO Initialization Function
   * @param None
   * @retval None
@@ -266,19 +321,19 @@ static void MX_GPIO_Init(void)
 
   /* GPIO Ports Clock Enable */
   __HAL_RCC_GPIOH_CLK_ENABLE();
+  __HAL_RCC_GPIOC_CLK_ENABLE();
   __HAL_RCC_GPIOA_CLK_ENABLE();
   __HAL_RCC_GPIOD_CLK_ENABLE();
-  __HAL_RCC_GPIOG_CLK_ENABLE();
 
   /*Configure GPIO pin Output Level */
-  HAL_GPIO_WritePin(GPIOG, LD1_Pin|LD2_Pin, GPIO_PIN_RESET);
+  HAL_GPIO_WritePin(GPIOC, LD1_Pin|LD2_Pin|LD3_Pin|LD4_Pin, GPIO_PIN_SET);
 
-  /*Configure GPIO pins : LD1_Pin LD2_Pin */
-  GPIO_InitStruct.Pin = LD1_Pin|LD2_Pin;
+  /*Configure GPIO pins : LD1_Pin LD2_Pin LD3_Pin LD4_Pin */
+  GPIO_InitStruct.Pin = LD1_Pin|LD2_Pin|LD3_Pin|LD4_Pin;
   GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
   GPIO_InitStruct.Pull = GPIO_NOPULL;
   GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
-  HAL_GPIO_Init(GPIOG, &GPIO_InitStruct);
+  HAL_GPIO_Init(GPIOC, &GPIO_InitStruct);
 
 /* USER CODE BEGIN MX_GPIO_Init_2 */
 /* USER CODE END MX_GPIO_Init_2 */
@@ -289,11 +344,11 @@ static void MX_GPIO_Init(void)
   * @brief UART receive callback
   */
 void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart) {
-    if (huart == &huart1) {
+    if (huart == &huart2) {
 
 
+    	HAL_GPIO_WritePin(LD2_GPIO_Port, LD2_Pin, GPIO_PIN_RESET);
     	Handle_UART_Command(uart_rx_buffer[0]);
-
 
 //        switch (uart_rx_buffer[0]) {
 //            case 'r': // Engine RPM
@@ -325,7 +380,8 @@ void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart) {
 //        }
 
         // Restart UART reception
-        HAL_UART_Receive_IT(&huart1, uart_rx_buffer, 1);
+        HAL_UART_Receive_IT(&huart2, uart_rx_buffer, 1);
+        HAL_GPIO_WritePin(LD2_GPIO_Port, LD2_Pin, GPIO_PIN_SET);
     }
 }
 
@@ -339,9 +395,12 @@ void Error_Handler(void)
 {
   /* USER CODE BEGIN Error_Handler_Debug */
   /* User can add his own implementation to report the HAL error return state */
+	printf("System Error\r\n");
   __disable_irq();
   while (1)
   {
+	  HAL_GPIO_TogglePin(LD1_GPIO_Port, LD2_Pin);
+	  HAL_Delay(100);
   }
   /* USER CODE END Error_Handler_Debug */
 }

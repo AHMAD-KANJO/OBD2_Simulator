@@ -44,7 +44,6 @@
 /* Private variables ---------------------------------------------------------*/
 CAN_HandleTypeDef hcan1;
 
-UART_HandleTypeDef huart1;
 UART_HandleTypeDef huart2;
 
 /* USER CODE BEGIN PV */
@@ -55,7 +54,6 @@ uint8_t uart_rx_buffer[1];
 /* Private function prototypes -----------------------------------------------*/
 void SystemClock_Config(void);
 static void MX_GPIO_Init(void);
-static void MX_USART1_UART_Init(void);
 static void MX_CAN1_Init(void);
 static void MX_USART2_UART_Init(void);
 /* USER CODE BEGIN PFP */
@@ -108,12 +106,11 @@ int main(void)
 
   /* Initialize all configured peripherals */
   MX_GPIO_Init();
-  MX_USART1_UART_Init();
   MX_CAN1_Init();
   MX_USART2_UART_Init();
   /* USER CODE BEGIN 2 */
 
-  uint32_t previousTick = 0;
+  uint32_t previousTick = 0, Tick5Sec = 0;
   // Start UART reception
   HAL_UART_Receive_IT(&huart2, uart_rx_buffer, 1);
 
@@ -149,10 +146,20 @@ int main(void)
 	      /* Update previous tick */
 	      previousTick = currentTick;
 
-	      //HAL_GPIO_WritePin(LD3_GPIO_Port, LD3_Pin, GPIO_PIN_SET);
+	      HAL_GPIO_WritePin(GPIOC, LD2_Pin|LD3_Pin|LD4_Pin, GPIO_PIN_SET);   //switch all leds off
 	    }
 
-	  //HAL_GPIO_WritePin(GPIOC, LD1_Pin|LD2_Pin|LD3_Pin|LD4_Pin, GPIO_PIN_SET);
+	    if(!Stop_Tx_5Sec && (currentTick - Tick5Sec >= 5000))
+	    {
+	    	HAL_GPIO_WritePin(LD3_GPIO_Port, LD3_Pin, GPIO_PIN_RESET);
+	    	Send_OBD2_Request(0x55);
+	    	Tick5Sec = currentTick;
+	    	HAL_GPIO_WritePin(LD3_GPIO_Port, LD3_Pin, GPIO_PIN_SET);
+	    }
+
+	    Print_New_Rx_Packet();
+
+	  //
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
@@ -239,39 +246,6 @@ static void MX_CAN1_Init(void)
   /* USER CODE BEGIN CAN1_Init 2 */
 
   /* USER CODE END CAN1_Init 2 */
-
-}
-
-/**
-  * @brief USART1 Initialization Function
-  * @param None
-  * @retval None
-  */
-static void MX_USART1_UART_Init(void)
-{
-
-  /* USER CODE BEGIN USART1_Init 0 */
-
-  /* USER CODE END USART1_Init 0 */
-
-  /* USER CODE BEGIN USART1_Init 1 */
-
-  /* USER CODE END USART1_Init 1 */
-  huart1.Instance = USART1;
-  huart1.Init.BaudRate = 115200;
-  huart1.Init.WordLength = UART_WORDLENGTH_8B;
-  huart1.Init.StopBits = UART_STOPBITS_1;
-  huart1.Init.Parity = UART_PARITY_NONE;
-  huart1.Init.Mode = UART_MODE_TX_RX;
-  huart1.Init.HwFlowCtl = UART_HWCONTROL_NONE;
-  huart1.Init.OverSampling = UART_OVERSAMPLING_16;
-  if (HAL_UART_Init(&huart1) != HAL_OK)
-  {
-    Error_Handler();
-  }
-  /* USER CODE BEGIN USART1_Init 2 */
-
-  /* USER CODE END USART1_Init 2 */
 
 }
 

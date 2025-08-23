@@ -51,6 +51,7 @@ static VehicleData vehicle = {
 };
 
 int Do_Send_Test = 1;                //first time will be sent
+int Stop_Tx_5Sec = 0;
 int dynamic_simulation = 0;
 
 uint32_t NReq = 0;
@@ -272,14 +273,17 @@ void HAL_CAN_RxFifo0MsgPendingCallback(CAN_HandleTypeDef *hcan) {
         int Err = OBD2_ProcessRequest(&rx_header, rx_data);
 
 
-        if(Err);
+
+        if(Err)
+        	return;
+
 //        	printf("Request Error: %d\r\n");
 //        else
 //        	printf("Request %x OK\r\n", rx_data[2]);
-        HAL_GPIO_WritePin(LD4_GPIO_Port, LD4_Pin, GPIO_PIN_SET);
 
     }
 }
+
 
 //===========================================================================================================
 /**
@@ -304,6 +308,15 @@ void Send_OBD2_Request(uint8_t pid) {
     tx_data[1] = 0x01;  // Service 01 (Current data)
     tx_data[2] = pid;    // PID to request
     memset(&tx_data[3], 0x55, 5); // Padding
+
+    int Level = HAL_CAN_GetTxMailboxesFreeLevel(&hcan1);
+    if(Level < 3)
+    {
+    	printf( "Tx Fifo Level: %d\r\n", Level);
+    	if(Level == 0)
+    		return;
+
+    }
 
     // Send request
     if (HAL_CAN_AddTxMessage(&hcan1, &tx_header, tx_data, &tx_mailbox) != HAL_OK) {
@@ -430,6 +443,7 @@ void Print_Simulator_Status(void) {
 
     // Print last transaction
     printf("Transactions: %ld\r\n", NReq);
+
     if(NReq>0)
     {
     printf("Last Transaction:\r\n");
@@ -442,6 +456,18 @@ void Print_Simulator_Status(void) {
     printf("========================================\r\n");
 }
 
+void Print_New_Rx_Packet()
+{
+	static uint32_t NRx = 0;
+	if(NRx == NReq)
+		return;
+
+	NRx = NReq;
+    PrintPaket("New Rx", rx_header.StdId, rx_data, rx_header.DLC);
+
+}
+
+//=============================================================
 void Handle_UART_Command(uint8_t cmd)
 {
     switch (cmd) {
@@ -465,6 +491,10 @@ void Handle_UART_Command(uint8_t cmd)
             printf("Send Testing Requests\r\n");
             break;
 
+        case 'p':  // Toggle dynamic simulation
+            Stop_Tx_5Sec = !Stop_Tx_5Sec;
+            printf("Auto Tx Send 5Sec : %s\r\n", (Stop_Tx_5Sec)? "OFF":"ON");
+            break;
         case 'h':  // Help
             printf("\nAvailable Commands:\r\n");
             printf("  s - Show status\r\n");

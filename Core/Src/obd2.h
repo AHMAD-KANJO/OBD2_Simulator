@@ -55,7 +55,8 @@ void Handle_UART_Command(uint8_t cmd);
 
 //used for debug
 void Send_Test_Requests();
-extern int Do_Send_Test;
+extern int Do_Send_Test, Stop_Tx_5Sec;
+void Print_New_Rx_Packet();
 
 #endif /* CAN_OBD2_H */
 

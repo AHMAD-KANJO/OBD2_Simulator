@@ -30,6 +30,13 @@ typedef struct {
     uint8_t barometric_pressure; // kPa (0-255)
     float control_module_voltage; // Volts (0-65.535)
     uint8_t ambient_air_temp;   // Degrees Celsius (-40 to 215)
+
+    // Extended parameters
+    uint64_t engine_total_hours;    // Engine running time in seconds
+    uint32_t odometer_km;           // Odometer in kilometers
+    uint32_t dtc_codes[4];          // Stored DTC codes
+    uint8_t dtc_count;              // Number of active DTCs
+
 } VehicleData;
 
 static VehicleData vehicle = {
@@ -47,7 +54,12 @@ static VehicleData vehicle = {
     .fuel_level = 75,
     .barometric_pressure = 101,
     .control_module_voltage = 13.8f,
-    .ambient_air_temp = 25
+    .ambient_air_temp = 25,
+    .engine_total_hours = 3600*365*3,    // Engine running time in seconds
+    .odometer_km = 5000,           // Odometer in kilometers
+    .dtc_codes = {1,2,3,4},          // Stored DTC codes
+    .dtc_count = 1              // Number of active DTCs
+
 };
 
 int Do_Send_Test = 1;                //first time will be sent
@@ -114,6 +126,73 @@ void OBD2_Init(void) {
     	printf("CAN %s Err: %d\r\n", "Notify", Err);
 }
 
+
+/**
+  * @brief Handle Mode 03 (Diagnostic Trouble Codes) requests
+  */
+void OBD2_HandleTroubleCodes(void)
+{
+    uint8_t response_data[8] = {0};
+
+    // Format: Number of DTCs * 2 (each DTC is 2 bytes)
+    response_data[0] = vehicle.dtc_count * 2;
+
+    // Pack DTC codes (each DTC is 2 bytes: P0xxx format)
+    for (uint8_t i = 0; i < vehicle.dtc_count && i < 3; i++) {
+        response_data[1 + i*2] = (vehicle.dtc_codes[i] >> 8) & 0xFF;
+        response_data[2 + i*2] = vehicle.dtc_codes[i] & 0xFF;
+    }
+
+    OBD2_SendResponse(OBD2_SERVICE_DIAG_TROUBLE_CODES + 0x40, 0x00, response_data, 1 + vehicle.dtc_count * 2);
+}
+
+/**
+  * @brief Handle Mode 09 (Vehicle Information) - custom PIDs
+  */
+void OBD2_HandleVehicleInfo(uint8_t pid)
+{
+    uint8_t response_data[8] = {0};
+    uint8_t data_length = 0;
+
+    switch (pid) {
+        case OBD2_PID_TIME: // Engine Total Hours (custom 0x7F)
+        {
+            uint64_t hours = vehicle.engine_total_hours / 3600; // Convert seconds to hours
+            for (int i = 0; i < 8; i++) {
+                response_data[i] = (hours >> (56 - i*8)) & 0xFF;
+            }
+            data_length = 8;
+            break;
+        }
+
+        case OBD2_PID_ODOMETER: // Odometer (custom 0xA6)
+        {
+            for (int i = 0; i < 4; i++) {
+                response_data[i] = (vehicle.odometer_km >> (24 - i*8)) & 0xFF;
+            }
+            data_length = 4;
+            break;
+        }
+
+        case OBD2_PID_DTC: // DTC Count and Details (custom 0x01)
+            response_data[0] = vehicle.dtc_count;
+            // Additional DTC info can be added here
+            data_length = 1;
+            break;
+
+        default:
+            // Send negative response for unsupported custom PIDs
+            uint8_t neg_response[3] = {0x7F, OBD2_SERVICE_VEHICLE_INFO, 0x12};
+            OBD2_SendResponse(0x7F, OBD2_SERVICE_VEHICLE_INFO, neg_response, 3);
+            return;
+    }
+
+    OBD2_SendResponse(OBD2_SERVICE_VEHICLE_INFO + 0x40, pid, response_data, data_length);
+}
+
+
+
+
 /**
   * @brief Process incoming OBD-II request
   */
@@ -134,6 +213,15 @@ int OBD2_ProcessRequest(CAN_RxHeaderTypeDef *rx_header, uint8_t *rx_data) {
     switch (service_id) {
         case OBD2_SERVICE_CURRENT_DATA:
             switch (pid) {
+				case OBD2_PID_SUPPORTED: {
+					uint8_t data[4];
+					data[0] = OBD2_SUPPORTED_0;
+					data[1] = OBD2_SUPPORTED_1;
+					data[2] = OBD2_SUPPORTED_2;
+					data[3] = OBD2_SUPPORTED_3;
+					OBD2_SendResponse(service_id, pid, data, 4);
+					break;
+				}
                 case OBD2_PID_ENGINE_LOAD: {
                     uint8_t data = (uint8_t)(vehicle.engine_load * 2.55f);
                     OBD2_SendResponse(service_id, pid, &data, 1);
@@ -171,6 +259,14 @@ int OBD2_ProcessRequest(CAN_RxHeaderTypeDef *rx_header, uint8_t *rx_data) {
             }
             break;
 
+            case OBD2_SERVICE_DIAG_TROUBLE_CODES:
+                OBD2_HandleTroubleCodes();
+                break;
+
+            case OBD2_SERVICE_VEHICLE_INFO:
+                OBD2_HandleVehicleInfo(pid);
+                break;
+
         // Add other services as needed
         default:
             // Send negative response
@@ -194,11 +290,11 @@ void OBD2_SendResponse(uint8_t service_id, uint8_t pid, uint8_t *data, uint8_t d
     tx_header.ExtId = 0;
     tx_header.IDE = CAN_ID_STD;
     tx_header.RTR = CAN_RTR_DATA;
-    tx_header.DLC = data_len + 3; // Service + PID + data
+    tx_header.DLC = 8; // Service + PID + data
     tx_header.TransmitGlobalTime = DISABLE;
 
     // Prepare response data
-    tx_data[0] = 0x06; // Number of additional bytes (service + PID + 4 data bytes)
+    tx_data[0] = data_len + 2; // Number of additional bytes (service + PID + 4 data bytes)
     tx_data[1] = service_id + 0x40; // Response service ID
     tx_data[2] = pid;
     memcpy(&tx_data[3], data, data_len);
@@ -221,13 +317,35 @@ void OBD2_SimulateData(void) {
     static uint32_t last_update = 0;
     uint32_t now = HAL_GetTick();
 
-    if (now - last_update < 500) { // Update every 100ms
+    if (now - last_update < 500) { // Update every 500ms
         return;
     }
     last_update = now;
 
+    float delta_time = (now - last_update) / 1000.0f; // Convert to seconds
+    // Update engine runtime (convert milliseconds to seconds)
+    vehicle.engine_total_hours += (uint64_t)(delta_time);
+
+
+
+    // Update odometer based on speed (km/h to km/100ms)
+    if (vehicle.vehicle_speed > 0) {
+        float distance = (vehicle.vehicle_speed * delta_time) / 3600.0f;
+        vehicle.odometer_km += (uint32_t)(distance * 1000); // Convert to meters
+    }
+
+    // Random small variations
+    vehicle.throttle_position += (rand() % 3) - 1;
+    if (vehicle.throttle_position > 100) vehicle.throttle_position = 100;
+    if (vehicle.throttle_position < 0) vehicle.throttle_position = 0;
+
     // Simulate engine behavior based on throttle
     float throttle_factor = vehicle.throttle_position / 100.0f;
+
+    // Random parameter variations
+    vehicle.vehicle_speed += (uint8_t)(10 * throttle_factor);
+    if(vehicle.vehicle_speed > 0)
+    	vehicle.vehicle_speed -= 1;   //resistance
 
     // Engine RPM (idle at 800, max at 6000)
     vehicle.engine_rpm = 800 + (uint16_t)(5200 * throttle_factor);
@@ -254,10 +372,16 @@ void OBD2_SimulateData(void) {
     // Simulate O2 sensor voltage
     vehicle.o2_voltage = 0.1f + 0.8f * throttle_factor;
 
-    // Random small variations
-    vehicle.throttle_position += (rand() % 3) - 1;
-    if (vehicle.throttle_position > 100) vehicle.throttle_position = 100;
-    if (vehicle.throttle_position < 0) vehicle.throttle_position = 0;
+
+
+    // Random DTC generation (1% chance every minute)
+    if ((now % 60000) < 100 && vehicle.dtc_count < 4) {
+        if (rand() % 100 == 0) {
+            // Generate random DTC (P0xxx format)
+            vehicle.dtc_codes[vehicle.dtc_count++] = 0x1000 + (rand() % 0x0FFF);
+            printf("New DTC generated: P%04X\r\n", (uint16_t) vehicle.dtc_codes[vehicle.dtc_count-1]);
+        }
+    }
 
 }
 
@@ -315,7 +439,7 @@ void Send_OBD2_Request(uint8_t pid) {
 
 void Delay(uint32_t Ms)
 {
-	uint32_t X = Ms*1000;
+	//uint32_t X = Ms*1000;
 	//while(X--);
 	while(HAL_CAN_GetTxMailboxesFreeLevel(&hcan1) < 3);
 }
@@ -418,7 +542,7 @@ void Print_Simulator_Status(void) {
     // Print simulator status
     printf("Simulator Status:\r\n");
     printf("  Mode: %s\r\n", (vehicle.engine_rpm > 1000) ? "RUNNING" : "IDLE");
-    printf("  Supported PIDs: 01-20, 21-40, 41-60\r\n\n");
+    //printf("  Supported PIDs: 01-20, 21-40, 41-60\r\n\n");
 
     // Print current simulated values
     printf("Current Values:\r\n");
@@ -426,7 +550,10 @@ void Print_Simulator_Status(void) {
     printf("  Vehicle Speed: %d km/h\r\n", vehicle.vehicle_speed);
     printf("  Coolant Temp: %d °C\r\n", vehicle.coolant_temp);
     printf("  Throttle Position: %d%%\r\n", vehicle.throttle_position);
-    printf("  Fuel Level: %d%%\r\n\n", vehicle.fuel_level);
+    printf("  Fuel Level: %d%%\r\n", vehicle.fuel_level);
+
+    printf("  Odometer: %ld km\r\n", vehicle.odometer_km);
+    printf("  Time: %ld-%ld sec\r\n\n", (uint32_t)(vehicle.engine_total_hours>>32), (uint32_t)vehicle.engine_total_hours);
 
     // Print last transaction
     printf("Transactions: %ld\r\n", NReq);

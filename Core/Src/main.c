@@ -126,6 +126,8 @@ int main(void)
   /* USER CODE BEGIN WHILE */
   while (1)
   {
+	  OBD2_SimulateData();
+
 	  if(Do_Send_Test)
 	  {
 		  Do_Send_Test = 0;

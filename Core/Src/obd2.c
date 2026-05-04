@@ -11,41 +11,32 @@
 #include <stdlib.h>    //for RAND
 #include "obd2.h"
 #include <stm32f4xx_hal.h>
+#include "TxList.h"
+
 extern CAN_HandleTypeDef hcan1;  //defined in main.c
 
-struct TTxPacketList{
-	TOBD2_Data Packet[16];
-	int Read;
-	int Write;
-}TxPacket_List = {0};
+struct {
+	int PrintLevel;
+}OBD2 = {1};
 
-int TTxPacketList_Push(TOBD2_Data *pOBD2Data) {
-	if ((TxPacket_List.Write + 1) % 16 == TxPacket_List.Read)
-		return -1; // Buffer full
-
-	TxPacket_List.Packet[TxPacket_List.Write] = *pOBD2Data;
-	TxPacket_List.Write = (TxPacket_List.Write + 1) % 16;
-	return 0;
-}
-
-TOBD2_Data* TTxPacketList_Pop()
+//============================================================================================
+// Wrapper for HAL_CAN_AddTxMessage with logging
+int HAL_CAN1_AddTxMessage(char* Title, const CAN_TxHeaderTypeDef *pHeader,
+                                       const uint8_t aData[], uint32_t *pTxMailbox)
 {
-	if (TxPacket_List.Read == TxPacket_List.Write)
-		return NULL; // Buffer empty
+	int Err = HAL_CAN_AddTxMessage(&hcan1, pHeader, aData, pTxMailbox);
+	if (Err)
+	{
+		if(OBD2.PrintLevel > 0)
+		   printf("%s Error: %d\r\n", Title, Err);
+		return Err;
+	}
 
-	TOBD2_Data *packet = &TxPacket_List.Packet[TxPacket_List.Read];
-	TxPacket_List.Read = (TxPacket_List.Read + 1) % 16;
-	return packet;
-}
+	if(OBD2.PrintLevel > 2)
+	   PrintPaket("Tx", pHeader->StdId, aData, pHeader->DLC);
 
-TOBD2_Data * TTxPacketList_GetEmpty()
-{
-	if ((TxPacket_List.Write + 1) % 16 == TxPacket_List.Read)
-		return NULL; // Buffer full
+	return Err;
 
-	TOBD2_Data *packet = &TxPacket_List.Packet[TxPacket_List.Write];
-	TxPacket_List.Write = (TxPacket_List.Write + 1) % 16;
-	return packet;
 }
 
 /**
@@ -84,9 +75,7 @@ static VehicleData vehicle = {
 };
 
 
-struct {
-	int PrintLevel;
-}OBD2 = {1};
+
 
 int Do_Send_Test = 1;                //first time will be sent
 int dynamic_simulation = 0;
@@ -267,7 +256,7 @@ int OBD2_HandleVehicleInfo(uint8_t pid)
  */
 int OBD2_HandleCurrentData(uint8_t pid)
 {
-	uint8_t service_id = OBD2_SERVICE_CURRENT_DATA;
+	//uint8_t service_id = OBD2_SERVICE_CURRENT_DATA;
 	uint8_t response_data[8] = { 0 };
 	uint8_t data_length = 0;
 
@@ -449,27 +438,9 @@ void _OBD2_SendResponse(uint8_t service_id, uint8_t pid, uint8_t *data, uint8_t 
 
 void OBD2_SendNegativeResponse(uint8_t service_id, uint8_t error_code) {
 	uint8_t data[1] = { error_code }; // Error code
-	OBD2_SendResponse(OBD2_ERR_NEGATIVE_RESPONSE, service_id, data, 1);
+	OBD2_PushResponse(OBD2_ERR_NEGATIVE_RESPONSE, service_id, data, 1);
 }
-//============================================================================================
-// Wrapper for HAL_CAN_AddTxMessage with logging
-int HAL_CAN1_AddTxMessage(char* Title, const CAN_TxHeaderTypeDef *pHeader,
-                                       const uint8_t aData[], uint32_t *pTxMailbox)
-{
-	int Err = HAL_CAN_AddTxMessage(&hcan1, pHeader, aData, pTxMailbox);
-	if (Err)
-	{
-		if(OBD2.PrintLevel > 0)
-		   printf("%s Error: %d\r\n", Title, Err);
-		return Err;
-	}
 
-	if(OBD2.PrintLevel > 2)
-	   PrintPaket("Tx", pHeader->StdId, aData, pHeader->DLC);
-
-	return Err;
-
-}
 //============================================================================================
 // === TX (send >8B ISO-TP frame) ===
 int OBD_SendLongResponse(TOBD2_Data *pOBD2Data)
@@ -733,7 +704,7 @@ void Send_Test_Requests()
 //    }
 //}
 
-void PrintPaket(char* Title, uint32_t pid, uint8_t* data, int Len)
+void PrintPaket(char* Title, uint32_t pid, const uint8_t* data, int Len)
 {
 	printf("%s %x[%d]: ", Title, (uint16_t) pid, Len);
     for (int i = 0; i < Len; ++i)

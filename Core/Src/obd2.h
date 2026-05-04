@@ -9,6 +9,7 @@
 #define CAN_OBD2_H
 
 #include "main.h"
+#include "TxList.h"
 //#include "can.h"
 
 // OBD-II CAN IDs (11-bit)
@@ -103,13 +104,7 @@ typedef struct {
 
 } VehicleData;
 
-//OBD2 Payload
-typedef struct TOBD2_Data{
-	uint8_t service_id;
-	uint8_t pid;
-	uint8_t Data[255];
-	uint8_t Len;
-}TOBD2_Data;
+
 
 /*
 #define OBD2_SUPPORTED_4 ((1 << (OBD2_PID_ENGINE_LOAD-1)) | (1 << (OBD2_PID_COOLANT_TEMP-1)) | (1 << (OBD2_PID_SHORT_TERM_FUEL_TRIM-1)) | \
@@ -140,6 +135,7 @@ void TxPacketList_Send();
 // CAN error callback
 void HAL_CAN_ErrorCallback(CAN_HandleTypeDef *hcan);
 
+void PrintPaket(char* Title, uint32_t pid, const uint8_t* data, int Len);
 
 #endif /* CAN_OBD2_H */
 

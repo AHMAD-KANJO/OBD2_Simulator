@@ -10,6 +10,15 @@
 
 TTxPacketList TxPacket_List = {0};
 
+// Initialize a TOBD2_Data structure with the given parameters
+void TOBD2_Data_Init(TOBD2_Data *pOBD2Data, uint8_t service_id, uint8_t pid, uint8_t *data, uint8_t data_len)
+{
+    pOBD2Data->service_id = service_id | 0x40;
+    pOBD2Data->pid = pid;                 //
+    memcpy(pOBD2Data->Data , data, data_len);
+    pOBD2Data->Len = data_len + 2;   //
+}
+
 
 // Push a packet to the TxPacket_List, return 0 on success, -1 if buffer is full
 int TTxPacketList_Push(TOBD2_Data *pOBD2Data) {

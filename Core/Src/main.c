@@ -118,7 +118,7 @@ int main(void)
 
 
   // Send welcome message
-  Print_Simulator_Status();
+  Print_Screen();
 
   /* USER CODE END 2 */
 

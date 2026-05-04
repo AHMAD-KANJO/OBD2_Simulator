@@ -78,31 +78,7 @@
 #define OBD2_SUPPORTED_2 ((1 << (OBD2_PID_THROTTLE_POSITION-17)) | (1 << (OBD2_PID_O2_VOLTAGE-17)) )
 #define OBD2_SUPPORTED_3 (0)
 
-// Simulated vehicle data
-typedef struct {
-    float engine_load;          // Percentage (0-100)
-    uint8_t coolant_temp;       // Degrees Celsius (-40 to 215)
-    int8_t short_term_fuel_trim; // Percentage (-100 to 99.22)
-    int8_t long_term_fuel_trim;  // Percentage (-100 to 99.22)
-    uint16_t engine_rpm;        // RPM (0-16383.75)
-    uint8_t vehicle_speed;      // km/h (0-255)
-    uint8_t intake_air_temp;    // Degrees Celsius (-40 to 215)
-    float maf_air_flow;         // g/s (0-655.35)
-    uint8_t throttle_position;  // Percentage (0-100)
-    float o2_voltage;           // Volts (0-1.275)
-    uint16_t fuel_pressure;     // kPa (0-765)
-    uint8_t fuel_level;         // Percentage (0-100)
-    uint8_t barometric_pressure; // kPa (0-255)
-    float control_module_voltage; // Volts (0-65.535)
-    uint8_t ambient_air_temp;   // Degrees Celsius (-40 to 215)
 
-    // Extended parameters
-    uint64_t engine_total_hours;    // Engine running time in seconds
-    uint32_t odometer_km;           // Odometer in kilometers
-    uint32_t dtc_codes[4];          // Stored DTC codes
-    uint8_t dtc_count;              // Number of active DTCs
-
-} VehicleData;
 
 
 
@@ -116,6 +92,7 @@ typedef struct {
 */
 
 // Function prototypes
+void Print_Screen(void);
 void OBD2_Init(void);
 int OBD2_ProcessRequest(CAN_RxHeaderTypeDef *rx_header, uint8_t *rx_data);
 int OBD2_PushResponse(uint8_t service_id, uint8_t pid, uint8_t *data, uint8_t data_len);
@@ -136,6 +113,8 @@ void TxPacketList_Send();
 void HAL_CAN_ErrorCallback(CAN_HandleTypeDef *hcan);
 
 void PrintPaket(char* Title, uint32_t pid, const uint8_t* data, int Len);
+
+void OBD2_Transaction_Print(void);
 
 #endif /* CAN_OBD2_H */
 

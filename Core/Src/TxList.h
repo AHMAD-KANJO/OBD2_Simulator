@@ -29,6 +29,9 @@ typedef struct TTxPacketList{
 
 extern TTxPacketList TxPacket_List;
 
+
+void TOBD2_Data_Init(TOBD2_Data *pOBD2Data, uint8_t service_id, uint8_t pid, uint8_t *data, uint8_t data_len);
+
 int TTxPacketList_Push(TOBD2_Data *pOBD2Data);
 
 TOBD2_Data* TTxPacketList_Pop();

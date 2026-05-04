@@ -12,12 +12,26 @@
 #include "obd2.h"
 #include <stm32f4xx_hal.h>
 #include "TxList.h"
+#include "sim.h"
 
 extern CAN_HandleTypeDef hcan1;  //defined in main.c
 
 struct {
 	int PrintLevel;
 }OBD2 = {1};
+
+//=========================================================================
+void Print_Screen(void) {
+    // Clear terminal (optional)
+    printf("\033[2J\033[H");  // ANSI escape codes to clear screen
+
+    // Print header
+    printf("========================================\r\n");
+    printf("      OBD-II Simulator for STM32F4      \r\n");
+    printf("      Version: 1.0.1                    \r\n");
+    printf("      Copyright 4/5/2026               \r\n");
+    printf("========================================\r\n\n");
+}
 
 //============================================================================================
 // Wrapper for HAL_CAN_AddTxMessage with logging
@@ -50,33 +64,7 @@ void TxPacketList_Send()
 		TxPacket_List.Read = (TxPacket_List.Read + 1) % 16;
 	}
 }
-//============================================================================
-static VehicleData vehicle = {
-    .engine_load = 45.0f,
-    .coolant_temp = 85,
-    .short_term_fuel_trim = 2,
-    .long_term_fuel_trim = -1,
-    .engine_rpm = 1500,
-    .vehicle_speed = 0,
-    .intake_air_temp = 35,
-    .maf_air_flow = 12.5f,
-    .throttle_position = 18,
-    .o2_voltage = 0.45f,
-    .fuel_pressure = 350,
-    .fuel_level = 75,
-    .barometric_pressure = 101,
-    .control_module_voltage = 13.8f,
-    .ambient_air_temp = 25,
-    .engine_total_hours = 3600*365*3,    // Engine running time in seconds
-    .odometer_km = 5000,           // Odometer in kilometers
-    .dtc_codes = {1,2,3,4},          // Stored DTC codes
-    .dtc_count = 1              // Number of active DTCs
-
-};
-
-
-
-
+//===================================================================================
 int Do_Send_Test = 1;                //first time will be sent
 int dynamic_simulation = 0;
 
@@ -87,14 +75,7 @@ CAN_RxHeaderTypeDef rx_header = {0};
 uint8_t rx_data[8] = {0};
 
 
-//
-void TOBD2_Data_Init(TOBD2_Data *pOBD2Data, uint8_t service_id, uint8_t pid, uint8_t *data, uint8_t data_len)
-{
-    pOBD2Data->service_id = service_id | 0x40;
-    pOBD2Data->pid = pid;                 //
-    memcpy(pOBD2Data->Data , data, data_len);
-    pOBD2Data->Len = data_len + 2;   //
-}
+
 
 /**
   * @brief Calculate and return CAN bus baud rate
@@ -170,9 +151,7 @@ int OBD2_HandleTroubleCodes(void)
 
     uint8_t data_length = 1 + response_data[0]; // 1 byte for count + 2 bytes per DTC
     OBD2_PushResponse(OBD2_SERVICE_DIAG_TROUBLE_CODES, 0x00, response_data, data_length);
-    //TOBD2_Data OBD2Data = {0};
-    //TOBD2_Data_Init(&OBD2Data, OBD2_SERVICE_DIAG_TROUBLE_CODES, 0x00, response_data, data_length);
-    //OBD_SendLongResponse(&OBD2Data);
+
     return 0;
 }
 
@@ -188,14 +167,6 @@ int OBD2_HandleVehicleInfo(uint8_t pid)
         case OBD2_PID_TIME: // Engine Total Hours (custom 0x7F)
         {
             uint64_t hours = vehicle.engine_total_hours / 3600; // Convert seconds to hours
-
-//        	response_data[0] = OBD2_SERVICE_VEHICLE_INFO + 0x40;
-//        	response_data[1] = pid;
-//            for (int i = 0; i < 8; i++) {
-//                response_data[i+2] = (hours >> (56 - i*8)) & 0xFF;
-//            }
-//            data_length = 8+2;
-//            OBD_SendLongResponse(response_data, data_length);
 
             data_length = 8;
             for (int i = 0; i < data_length; i++) {
@@ -235,17 +206,11 @@ int OBD2_HandleVehicleInfo(uint8_t pid)
         	//payload c
             uint8_t neg_response[1] = {OBD2_ERR_SUBFUNCTION_NOT_SUPPORTED};  // Sub-function not supported
             OBD2_PushResponse(OBD2_ERR_NEGATIVE_RESPONSE, OBD2_SERVICE_VEHICLE_INFO, neg_response, 1);
-            ///TOBD2_Data OBD2Data = {0};
-            //TOBD2_Data_Init(&OBD2Data, OBD2_ERR_NEGATIVE_RESPONSE, OBD2_SERVICE_VEHICLE_INFO, neg_response, 1);
-            //OBD_SendLongResponse(&OBD2Data);
             return -1;
     }
 
     //OBD2_SendResponse(OBD2_SERVICE_VEHICLE_INFO + 0x40, pid, response_data, data_length);
     OBD2_PushResponse(OBD2_SERVICE_VEHICLE_INFO, pid, response_data, data_length);
-    //TOBD2_Data OBD2Data = {0};
-    //TOBD2_Data_Init(&OBD2Data, OBD2_SERVICE_VEHICLE_INFO, pid, response_data, data_length);
-    //OBD_SendLongResponse(&OBD2Data);
     return 0;
 
 }
@@ -412,28 +377,28 @@ int OBD2_PushResponse(uint8_t service_id, uint8_t pid, uint8_t *data, uint8_t da
 /**
   * @brief Send OBD-II response
   */
-void _OBD2_SendResponse(uint8_t service_id, uint8_t pid, uint8_t *data, uint8_t data_len)
-{
-    uint32_t tx_mailbox;
-
-    // Prepare response header
-    tx_header.StdId = OBD2_RESPONSE_ID;
-    tx_header.ExtId = 0;
-    tx_header.IDE = CAN_ID_STD;
-    tx_header.RTR = CAN_RTR_DATA;
-    tx_header.DLC = 8; // Service + PID + data
-    tx_header.TransmitGlobalTime = DISABLE;
-
-    // Prepare response data
-    tx_data[0] = data_len + 2; // Number of additional bytes (service + PID + 4 data bytes)
-    tx_data[1] = service_id + 0x40; // Response service ID
-    tx_data[2] = pid;
-    memcpy(&tx_data[3], data, data_len);
-
-    // Send response
-    HAL_CAN1_AddTxMessage("OBD2 Response", &tx_header, tx_data, &tx_mailbox);
-
-}
+//void _OBD2_SendResponse(uint8_t service_id, uint8_t pid, uint8_t *data, uint8_t data_len)
+//{
+//    uint32_t tx_mailbox;
+//
+//    // Prepare response header
+//    tx_header.StdId = OBD2_RESPONSE_ID;
+//    tx_header.ExtId = 0;
+//    tx_header.IDE = CAN_ID_STD;
+//    tx_header.RTR = CAN_RTR_DATA;
+//    tx_header.DLC = 8; // Service + PID + data
+//    tx_header.TransmitGlobalTime = DISABLE;
+//
+//    // Prepare response data
+//    tx_data[0] = data_len + 2; // Number of additional bytes (service + PID + 4 data bytes)
+//    tx_data[1] = service_id + 0x40; // Response service ID
+//    tx_data[2] = pid;
+//    memcpy(&tx_data[3], data, data_len);
+//
+//    // Send response
+//    HAL_CAN1_AddTxMessage("OBD2 Response", &tx_header, tx_data, &tx_mailbox);
+//
+//}
 
 
 void OBD2_SendNegativeResponse(uint8_t service_id, uint8_t error_code) {
@@ -506,82 +471,6 @@ int OBD_SendLongResponse(TOBD2_Data *pOBD2Data)
     }
 
     return 0;
-}
-
-/**
-  * @brief Simulate changing vehicle data
-  */
-void OBD2_SimulateData(void) {
-    // Simple simulation - adjust values based on conditions
-    static uint32_t last_update = 0;
-    uint32_t now = HAL_GetTick();
-
-    if (now - last_update < 500) { // Update every 500ms
-        return;
-    }
-    last_update = now;
-
-    float delta_time = (now - last_update) / 1000.0f; // Convert to seconds
-    // Update engine runtime (convert milliseconds to seconds)
-    vehicle.engine_total_hours += (uint64_t)(delta_time);
-
-
-
-    // Update odometer based on speed (km/h to km/100ms)
-    if (vehicle.vehicle_speed > 0) {
-        float distance = (vehicle.vehicle_speed * delta_time) / 3600.0f;
-        vehicle.odometer_km += (uint32_t)(distance * 1000); // Convert to meters
-    }
-
-    // Random small variations
-    vehicle.throttle_position += (rand() % 3) - 1;
-    if (vehicle.throttle_position > 100) vehicle.throttle_position = 100;
-    if (vehicle.throttle_position < 0) vehicle.throttle_position = 0;
-
-    // Simulate engine behavior based on throttle
-    float throttle_factor = vehicle.throttle_position / 100.0f;
-
-    // Random parameter variations
-    vehicle.vehicle_speed += (uint8_t)(10 * throttle_factor);
-    if(vehicle.vehicle_speed > 0)
-    	vehicle.vehicle_speed -= 1;   //resistance
-
-    // Engine RPM (idle at 800, max at 6000)
-    vehicle.engine_rpm = 800 + (uint16_t)(5200 * throttle_factor);
-
-    // Engine load roughly follows throttle
-    vehicle.engine_load = 10.0f + 70.0f * throttle_factor;
-
-    // Coolant temp stabilizes around 85-95 when running
-    if (vehicle.engine_rpm > 1000) {
-        if (vehicle.coolant_temp < 85) vehicle.coolant_temp++;
-        else if (vehicle.coolant_temp > 95) vehicle.coolant_temp--;
-    } else {
-        // Cool down when idling
-        if (vehicle.coolant_temp > 80) vehicle.coolant_temp--;
-    }
-
-    // Randomize fuel trims slightly
-    vehicle.short_term_fuel_trim = -5 + (rand() % 10);
-    vehicle.long_term_fuel_trim = -3 + (rand() % 6);
-
-    // Simulate MAF based on RPM and throttle
-    vehicle.maf_air_flow = 2.0f + (vehicle.engine_rpm / 500.0f) * throttle_factor;
-
-    // Simulate O2 sensor voltage
-    vehicle.o2_voltage = 0.1f + 0.8f * throttle_factor;
-
-
-
-    // Random DTC generation (1% chance every minute)
-    if ((now % 60000) < 100 && vehicle.dtc_count < 4) {
-        if (rand() % 100 == 0) {
-            // Generate random DTC (P0xxx format)
-            vehicle.dtc_codes[vehicle.dtc_count++] = 0x1000 + (rand() % 0x0FFF);
-            printf("New DTC generated: P%04X\r\n", (uint16_t) vehicle.dtc_codes[vehicle.dtc_count-1]);
-        }
-    }
-
 }
 
 //=====================================================================
@@ -711,67 +600,14 @@ void PrintPaket(char* Title, uint32_t pid, const uint8_t* data, int Len)
     	printf("%x ", data[i]);
     printf("\r\n");
 }
-//=========================================================================
-void Print_Simulator_Status(void) {
-    // Clear terminal (optional)
-    printf("\033[2J\033[H");  // ANSI escape codes to clear screen
-
-    // Print header
-    printf("========================================\r\n");
-    printf("      OBD-II Simulator for STM32F4      \r\n");
-    printf("      Version: 1.0.0                    \r\n");
-    printf("      Copyright 17/4/2026               \r\n");
-    printf("========================================\r\n\n");
-
-    // Print CAN bus configuration
-    uint32_t can_clock = HAL_RCC_GetPCLK1Freq();
-    uint32_t ts1 = ((hcan1.Init.TimeSeg1 >> CAN_BTR_TS1_Pos) & 0xF) + 1;
-    uint32_t ts2 = ((hcan1.Init.TimeSeg2 >> CAN_BTR_TS2_Pos) & 0x7) + 1;
-    uint32_t time_quanta = 1 + ts1 + ts2;
-    uint32_t can_baudrate = can_clock / (hcan1.Init.Prescaler * time_quanta);
-
-    printf("CAN Bus Configuration:\r\n");
-    printf("  Clock: %lu Hz\r\n", can_clock);
-    printf("  Prescaler: %lu\r\n", hcan1.Init.Prescaler);
-    printf("  Time Quanta: %lu (Sync=1, BS1=%lu, BS2=%lu)\r\n", time_quanta, ts1, ts2);
-    printf("  Baudrate: %lu kbps\r\n\n", can_baudrate / 1000);
-
-    // Print simulator status
-    printf("Simulator Status:\r\n");
-    printf("  Mode: %s\r\n", (vehicle.engine_rpm > 1000) ? "RUNNING" : "IDLE");
-    //printf("  Supported PIDs: 01-20, 21-40, 41-60\r\n\n");
-
-    // Print current simulated values
-    printf("Current Values:\r\n");
-    printf("  Engine RPM: %d\r\n", vehicle.engine_rpm);
-    printf("  Vehicle Speed: %d km/h\r\n", vehicle.vehicle_speed);
-    printf("  Coolant Temp: %d °C\r\n", vehicle.coolant_temp);
-    printf("  Throttle Position: %d%%\r\n", vehicle.throttle_position);
-    printf("  Fuel Level: %d%%\r\n", vehicle.fuel_level);
-
-    printf("  Odometer: %ld km\r\n", vehicle.odometer_km);
-    printf("  Time: %ld-%ld sec\r\n\n", (uint32_t)(vehicle.engine_total_hours>>32), (uint32_t)vehicle.engine_total_hours);
-
-    // Print last transaction
-    printf("Transactions: %ld\r\n", NReq);
-    if(NReq>0)
-    {
-    printf("Last Transaction:\r\n");
-    PrintPaket("  Rx", rx_header.StdId, rx_data, rx_header.DLC);
-    PrintPaket("  Tx", tx_header.StdId, tx_data, tx_header.DLC);
-    }
-
-    // Print help footer
-    printf("Commands: s=status, r=reset, d=toggle dyn, h=help\r\n");
-    printf("========================================\r\n");
-}
-
+//===============================================================================================
 void Handle_UART_Command(uint8_t cmd)
 {
     switch (cmd) {
     case 's':  // Status
     case ' ':  // Status
             Print_Simulator_Status();
+            OBD2_Transaction_Print();
             break;
 
         case 'r':  // Reset
@@ -816,10 +652,46 @@ void Handle_UART_Command(uint8_t cmd)
     }
 }
 
-void OBD2_Short_Print()
+
+void OBD2_Transaction_Print(void)
 {
-    printf("Thr: %d, RPM= %d, Temp= %d\r\n", vehicle.throttle_position, vehicle.engine_rpm, vehicle.coolant_temp);
+    // Print last transaction
+    printf("Transactions: %ld\r\n", NReq);
+    if(NReq == 0)
+    	return;
+
+    printf("Last Transaction:\r\n");
+    PrintPaket("  Rx", rx_header.StdId, rx_data, rx_header.DLC);
+    PrintPaket("  Tx", tx_header.StdId, tx_data, tx_header.DLC);
+
 }
+
+void OBD2_CANBus_Print()
+ {
+	// Print CAN bus status
+    printf("CAN Bus Configuration:\r\n");
+
+	uint32_t can_baudrate = Get_CAN_BaudRate(&hcan1);
+    uint32_t can_clock = HAL_RCC_GetPCLK1Freq();
+    printf("  Clock: %lu Hz\r\n", can_clock);
+	printf("CAN Baudrate: %lu kbps\r\n", can_baudrate / 1000);
+	printf("CAN Tx Mailboxes Free: %ld\r\n",
+			HAL_CAN_GetTxMailboxesFreeLevel(&hcan1));
+	printf("CAN Rx FIFO0 Messages Pending: %ld\r\n",
+			HAL_CAN_GetRxFifoFillLevel(&hcan1, CAN_RX_FIFO0));
+
+    // Print CAN bus configuration
+    //uint32_t ts1 = ((hcan1.Init.TimeSeg1 >> CAN_BTR_TS1_Pos) & 0xF) + 1;
+    //uint32_t ts2 = ((hcan1.Init.TimeSeg2 >> CAN_BTR_TS2_Pos) & 0x7) + 1;
+    //uint32_t time_quanta = 1 + ts1 + ts2;
+    //uint32_t can_baudrate = can_clock / (hcan1.Init.Prescaler * time_quanta);
+
+   // printf("  Prescaler: %lu\r\n", hcan1.Init.Prescaler);
+   // printf("  Time Quanta: %lu (Sync=1, BS1=%lu, BS2=%lu)\r\n", time_quanta, ts1, ts2);
+   // printf("  Baudrate: %lu kbps\r\n\n", can_baudrate / 1000);
+
+}
+
 //===============================================================================================
 void HAL_CAN_ErrorCallback(CAN_HandleTypeDef *hcan)
 {

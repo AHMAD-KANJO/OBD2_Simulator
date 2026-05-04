@@ -128,9 +128,9 @@ int main(void)
   {
 	  OBD2_SimulateData();
 
-	  if(Do_Send_Test)
+	  if(OBD2.Do_Send_Test)
 	  {
-		  Do_Send_Test = 0;
+		  OBD2.Do_Send_Test = 0;
 		  Send_Test_Requests();
 	  }
 

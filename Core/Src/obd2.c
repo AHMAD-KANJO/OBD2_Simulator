@@ -16,9 +16,7 @@
 
 extern CAN_HandleTypeDef hcan1;  //defined in main.c
 
-struct {
-	int PrintLevel;
-}OBD2 = {1};
+TOBD2 OBD2 = {1, 1, 0, 0};
 
 //=========================================================================
 void Print_Screen(void) {
@@ -65,14 +63,12 @@ void TxPacketList_Send()
 	}
 }
 //===================================================================================
-int Do_Send_Test = 1;                //first time will be sent
-int dynamic_simulation = 0;
 
-uint32_t NReq = 0;
-CAN_TxHeaderTypeDef tx_header = {0};
-uint8_t tx_data[8] = {0};
-CAN_RxHeaderTypeDef rx_header = {0};
-uint8_t rx_data[8] = {0};
+//uint32_t NReq = 0;
+//CAN_TxHeaderTypeDef tx_header = {0};
+//uint8_t tx_data[8] = {0};
+//CAN_RxHeaderTypeDef rx_header = {0};
+//uint8_t rx_data[8] = {0};
 
 
 
@@ -353,7 +349,7 @@ int OBD2_ProcessRequest(CAN_RxHeaderTypeDef *rx_header, uint8_t *rx_data)
 					service_id, pid, Err);
 	}
 
-    NReq++;
+	OBD2.NReq++;
     return Err;
 }
 
@@ -412,13 +408,13 @@ int OBD_SendLongResponse(TOBD2_Data *pOBD2Data)
 {
 	int Err;
     CAN_TxHeaderTypeDef txh;
-    uint8_t buf[8];
+    uint8_t* buf = OBD2.TxPacket.data;
     uint32_t mbx;
 
-    txh.StdId = OBD2_RESPONSE_ID;    // ECU response ID
-    txh.IDE   = CAN_ID_STD;
-    txh.RTR   = CAN_RTR_DATA;
-    txh.DLC   = 8;
+    OBD2.TxPacket.header.StdId = OBD2_RESPONSE_ID;    // ECU response ID
+    OBD2.TxPacket.header.IDE   = CAN_ID_STD;
+    OBD2.TxPacket.header.RTR   = CAN_RTR_DATA;
+    OBD2.TxPacket.header.DLC   = 8;
 
     uint8_t *data = (uint8_t*) pOBD2Data;
     uint16_t len = pOBD2Data->Len;
@@ -441,7 +437,7 @@ int OBD_SendLongResponse(TOBD2_Data *pOBD2Data)
     buf[0] = 0x10 | ((len >> 8) & 0x0F);  // high nibble=0x1 (FF), low=high 4 bits of len
     buf[1] = len & 0xFF;
     memcpy(&buf[2], data, 6);             // 6 bytes fit in FF
-    Err = HAL_CAN1_AddTxMessage("First Frame", &txh, buf, &mbx);
+    Err = HAL_CAN1_AddTxMessage("First Frame", &OBD2.TxPacket.header, buf, &mbx);
 
     if (Err) {
 		return Err;
@@ -458,7 +454,7 @@ int OBD_SendLongResponse(TOBD2_Data *pOBD2Data)
         uint8_t chunk = (len - offset > 7) ? 7 : (len - offset);
         memcpy(&buf[1], &data[offset], chunk);
         if (chunk < 7) memset(&buf[1+chunk], 0, 7-chunk); // pad
-        Err = HAL_CAN1_AddTxMessage("CFrame", &txh, buf, &mbx);
+        Err = HAL_CAN1_AddTxMessage("CFrame", &OBD2.TxPacket.header, buf, &mbx);
         if(Err)
         	{
 			return Err;
@@ -466,7 +462,7 @@ int OBD_SendLongResponse(TOBD2_Data *pOBD2Data)
         offset += chunk;
         sn++;
         if(OBD2.PrintLevel > 2)
-           PrintPaket("CFrame", txh.StdId, buf, chunk+1);
+           PrintPaket("CFrame", OBD2.TxPacket.header.StdId, buf, chunk+1);
         HAL_Delay(2); // inter-frame delay (~ separation time)
     }
 
@@ -480,11 +476,11 @@ void HAL_CAN_RxFifo0MsgPendingCallback(CAN_HandleTypeDef *hcan) {
 	if (hcan != &hcan1)
 		return;  // Only handle messages for our CAN instance
 
-	HAL_CAN_GetRxMessage(hcan, CAN_RX_FIFO0, &rx_header, rx_data);
+	HAL_CAN_GetRxMessage(hcan, CAN_RX_FIFO0, &OBD2.RxPacket.header, OBD2.RxPacket.data);
 	if (OBD2.PrintLevel > 1)
-		PrintPaket("RX", rx_header.StdId, rx_data, rx_header.DLC);
+		PrintPaket("RX", OBD2.RxPacket.header.StdId, OBD2.RxPacket.data, OBD2.RxPacket.header.DLC);
 
-	int Err = OBD2_ProcessRequest(&rx_header, rx_data);
+	int Err = OBD2_ProcessRequest(&OBD2.RxPacket.header, OBD2.RxPacket.data);
 
 	if (Err)
 	{
@@ -616,12 +612,12 @@ void Handle_UART_Command(uint8_t cmd)
             break;
 
         case 'd':  // Toggle dynamic simulation
-            dynamic_simulation = !dynamic_simulation;
-            printf("Dynamic simulation %s\r\n", dynamic_simulation ? "ENABLED" : "DISABLED");
+            OBD2.dynamic_simulation = !OBD2.dynamic_simulation;
+            printf("Dynamic simulation %s\r\n", OBD2.dynamic_simulation ? "ENABLED" : "DISABLED");
             break;
 
         case 't':  // Do a test
-            Do_Send_Test = 1;
+        	OBD2.Do_Send_Test = 1;
             printf("Send Testing Requests\r\n");
             break;
 
@@ -656,13 +652,13 @@ void Handle_UART_Command(uint8_t cmd)
 void OBD2_Transaction_Print(void)
 {
     // Print last transaction
-    printf("Transactions: %ld\r\n", NReq);
-    if(NReq == 0)
+    printf("Transactions: %ld\r\n", OBD2.NReq);
+    if(OBD2.NReq == 0)
     	return;
 
     printf("Last Transaction:\r\n");
-    PrintPaket("  Rx", rx_header.StdId, rx_data, rx_header.DLC);
-    PrintPaket("  Tx", tx_header.StdId, tx_data, tx_header.DLC);
+    PrintPaket("  Rx", OBD2.RxPacket.header.StdId, OBD2.RxPacket.data, OBD2.RxPacket.header.DLC);
+    PrintPaket("  Tx", OBD2.TxPacket.header.StdId, OBD2.TxPacket.data, OBD2.TxPacket.header.DLC);
 
 }
 

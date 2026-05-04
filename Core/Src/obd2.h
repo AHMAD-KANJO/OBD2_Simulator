@@ -79,7 +79,22 @@
 #define OBD2_SUPPORTED_3 (0)
 
 
+typedef struct {
+	int PrintLevel;            //0=none, 1=errors only, 2=basic info, 3=verbose debug
+	int Do_Send_Test;          //If 1, the simulator will send a series of test requests to itself on startup to demonstrate functionality. Set to 0 to skip test requests.
+	int dynamic_simulation;    //If 1, the simulator will update values over time to simulate a running vehicle. If 0, values will remain static.
+	uint32_t NReq;             //Number of requests processed
+	struct{
+	CAN_RxHeaderTypeDef header;
+	uint8_t data[8];
+	} RxPacket;   //Used for debug and log, not for actual CAN transmission/reception
+	struct{
+	CAN_TxHeaderTypeDef header;
+	uint8_t data[8];
+	} TxPacket;   //Used for debug and log, not for actual CAN transmission/reception
+}TOBD2;
 
+extern TOBD2 OBD2;
 
 
 /*

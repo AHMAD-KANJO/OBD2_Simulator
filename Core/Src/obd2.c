@@ -10,34 +10,10 @@
 #include <stdio.h>
 #include <stdlib.h>    //for RAND
 #include "obd2.h"
+#include <stm32f4xx_hal.h>
+extern CAN_HandleTypeDef hcan1;  //defined in main.c
 
-extern CAN_HandleTypeDef hcan1;
 
-// Simulated vehicle data
-typedef struct {
-    float engine_load;          // Percentage (0-100)
-    uint8_t coolant_temp;       // Degrees Celsius (-40 to 215)
-    int8_t short_term_fuel_trim; // Percentage (-100 to 99.22)
-    int8_t long_term_fuel_trim;  // Percentage (-100 to 99.22)
-    uint16_t engine_rpm;        // RPM (0-16383.75)
-    uint8_t vehicle_speed;      // km/h (0-255)
-    uint8_t intake_air_temp;    // Degrees Celsius (-40 to 215)
-    float maf_air_flow;         // g/s (0-655.35)
-    uint8_t throttle_position;  // Percentage (0-100)
-    float o2_voltage;           // Volts (0-1.275)
-    uint16_t fuel_pressure;     // kPa (0-765)
-    uint8_t fuel_level;         // Percentage (0-100)
-    uint8_t barometric_pressure; // kPa (0-255)
-    float control_module_voltage; // Volts (0-65.535)
-    uint8_t ambient_air_temp;   // Degrees Celsius (-40 to 215)
-
-    // Extended parameters
-    uint64_t engine_total_hours;    // Engine running time in seconds
-    uint32_t odometer_km;           // Odometer in kilometers
-    uint32_t dtc_codes[4];          // Stored DTC codes
-    uint8_t dtc_count;              // Number of active DTCs
-
-} VehicleData;
 
 static VehicleData vehicle = {
     .engine_load = 45.0f,
@@ -62,6 +38,11 @@ static VehicleData vehicle = {
 
 };
 
+
+struct {
+	int PrintLevel;
+}OBD2 = {1};
+
 int Do_Send_Test = 1;                //first time will be sent
 int dynamic_simulation = 0;
 
@@ -70,6 +51,16 @@ CAN_TxHeaderTypeDef tx_header = {0};
 uint8_t tx_data[8] = {0};
 CAN_RxHeaderTypeDef rx_header = {0};
 uint8_t rx_data[8] = {0};
+
+
+//
+void TOBD2_Data_Init(TOBD2_Data *pOBD2Data, uint8_t service_id, uint8_t pid, uint8_t *data, uint8_t data_len)
+{
+    pOBD2Data->service_id = service_id | 0x40;
+    pOBD2Data->pid = pid;                 //
+    memcpy(pOBD2Data->Data , data, data_len);
+    pOBD2Data->Len = data_len + 2;   //
+}
 
 /**
   * @brief Calculate and return CAN bus baud rate
@@ -130,9 +121,9 @@ void OBD2_Init(void) {
 /**
   * @brief Handle Mode 03 (Diagnostic Trouble Codes) requests
   */
-void OBD2_HandleTroubleCodes(void)
+int OBD2_HandleTroubleCodes(void)
 {
-    uint8_t response_data[8] = {0};
+    uint8_t response_data[255] = {0};
 
     // Format: Number of DTCs * 2 (each DTC is 2 bytes)
     response_data[0] = vehicle.dtc_count * 2;
@@ -143,13 +134,18 @@ void OBD2_HandleTroubleCodes(void)
         response_data[2 + i*2] = vehicle.dtc_codes[i] & 0xFF;
     }
 
-    OBD2_SendResponse(OBD2_SERVICE_DIAG_TROUBLE_CODES + 0x40, 0x00, response_data, 1 + vehicle.dtc_count * 2);
+    uint8_t data_length = 1 + response_data[0]; // 1 byte for count + 2 bytes per DTC
+
+    TOBD2_Data OBD2Data = {0};
+    TOBD2_Data_Init(&OBD2Data, OBD2_SERVICE_DIAG_TROUBLE_CODES, 0x00, response_data, data_length);
+    OBD_SendLongResponse(&OBD2Data);
+    return 0;
 }
 
 /**
   * @brief Handle Mode 09 (Vehicle Information) - custom PIDs
   */
-void OBD2_HandleVehicleInfo(uint8_t pid)
+int OBD2_HandleVehicleInfo(uint8_t pid)
 {
     uint8_t response_data[20] = {0};
     uint8_t data_length = 0;
@@ -157,24 +153,30 @@ void OBD2_HandleVehicleInfo(uint8_t pid)
     switch (pid) {
         case OBD2_PID_TIME: // Engine Total Hours (custom 0x7F)
         {
-        	response_data[0] = OBD2_SERVICE_VEHICLE_INFO + 0x40;
-        	response_data[1] = pid;
             uint64_t hours = vehicle.engine_total_hours / 3600; // Convert seconds to hours
-            for (int i = 0; i < 8; i++) {
-                response_data[i+2] = (hours >> (56 - i*8)) & 0xFF;
-            }
-            data_length = 8+2;
 
-            OBD_SendLongResponse(response_data, data_length);
-            return;
+//        	response_data[0] = OBD2_SERVICE_VEHICLE_INFO + 0x40;
+//        	response_data[1] = pid;
+//            for (int i = 0; i < 8; i++) {
+//                response_data[i+2] = (hours >> (56 - i*8)) & 0xFF;
+//            }
+//            data_length = 8+2;
+//            OBD_SendLongResponse(response_data, data_length);
+
+            data_length = 8;
+            for (int i = 0; i < data_length; i++) {
+                            response_data[i] = (hours >> (56 - i*8)) & 0xFF;
+                        }
+
+            break;
         }
 
         case OBD2_PID_ODOMETER: // Odometer (custom 0xA6)
         {
-            for (int i = 0; i < 4; i++) {
+            data_length = 4;
+            for (int i = 0; i < data_length; i++) {
                 response_data[i] = (vehicle.odometer_km >> (24 - i*8)) & 0xFF;
             }
-            data_length = 4;
             break;
         }
 
@@ -184,23 +186,113 @@ void OBD2_HandleVehicleInfo(uint8_t pid)
             data_length = 1;
             break;
 
+		//Vehicle Identification Number (VIN)
+		case OBD2_PID_VIN: {
+
+			uint8_t vin[17] = "1HGBH41JXMN109186"; // Example VIN
+			data_length = 17;
+			memcpy(response_data, vin, 17);
+			PrintPaket("VIN", pid, response_data, data_length);
+			break;
+		}
+
         default:
             // Send negative response for unsupported custom PIDs
-            uint8_t neg_response[3] = {0x7F, OBD2_SERVICE_VEHICLE_INFO, 0x12};
-            OBD2_SendResponse(0x7F, OBD2_SERVICE_VEHICLE_INFO, neg_response, 3);
-            return;
+        	//payload c
+            uint8_t neg_response[1] = {OBD2_ERR_SUBFUNCTION_NOT_SUPPORTED};  // Sub-function not supported
+            TOBD2_Data OBD2Data = {0};
+            TOBD2_Data_Init(&OBD2Data, OBD2_ERR_NEGATIVE_RESPONSE, OBD2_SERVICE_VEHICLE_INFO, neg_response, 1);
+            OBD_SendLongResponse(&OBD2Data);
+            return -1;
     }
 
-    OBD2_SendResponse(OBD2_SERVICE_VEHICLE_INFO + 0x40, pid, response_data, data_length);
+    //OBD2_SendResponse(OBD2_SERVICE_VEHICLE_INFO + 0x40, pid, response_data, data_length);
+    TOBD2_Data OBD2Data = {0};
+    TOBD2_Data_Init(&OBD2Data, OBD2_SERVICE_VEHICLE_INFO, pid, response_data, data_length);
+    OBD_SendLongResponse(&OBD2Data);
+    return 0;
+
 }
 
 
+/*
+* @brief
+ */
+int OBD2_HandleCurrentData(uint8_t pid)
+{
+	uint8_t service_id = OBD2_SERVICE_CURRENT_DATA;
+	uint8_t response_data[4] = { 0 };
+	uint8_t data_length = 0;
 
+	switch (pid) {
+	case OBD2_PID_SUPPORTED: {
+		uint8_t data[4];
+		data[0] = OBD2_SUPPORTED_0;
+		data[1] = OBD2_SUPPORTED_1;
+		data[2] = OBD2_SUPPORTED_2;
+		data[3] = OBD2_SUPPORTED_3;
+		OBD2_SendResponse(service_id, pid, data, 4);
+		break;
+	}
+    case OBD2_PID_ENGINE_RPM: {
+        uint16_t rpm = (uint16_t)(vehicle.engine_rpm * 4); // RPM is sent as (RPM/4));
+        uint8_t data[2] = { (uint8_t)(rpm >> 8), (uint8_t)rpm };
+        OBD2_SendResponse(service_id, pid, data, 2);
+        break;
+    }
+    case OBD2_PID_VEHICLE_SPEED: {
+        OBD2_SendResponse(service_id, pid, &vehicle.vehicle_speed, 1);
+        break;
+    }
+    case OBD2_PID_THROTTLE_POSITION: {
+        OBD2_SendResponse(service_id, pid, &vehicle.throttle_position, 1);
+        break;
+    }
+    case OBD2_PID_FUEL_LEVEL: {
+        OBD2_SendResponse(service_id, pid, &vehicle.fuel_level, 1);
+        break;
+    }
+	case OBD2_PID_ENGINE_LOAD:
+		response_data[0] = (uint8_t) (vehicle.engine_load * 255 / 100);
+		data_length = 1;
+		break;
+	case OBD2_PID_COOLANT_TEMP:
+		response_data[0] = (uint8_t) (vehicle.coolant_temp + 40);
+		data_length = 1;
+		break;
+	case OBD2_PID_SHORT_TERM_FUEL_TRIM:
+		response_data[0] = (uint8_t) ((vehicle.short_term_fuel_trim + 100) * 255
+				/ 200);
+		data_length = 1;
+		break;
+	case OBD2_PID_LONG_TERM_FUEL_TRIM:
+		response_data[0] = (uint8_t) ((vehicle.long_term_fuel_trim + 100) * 255
+				/ 200);
+		data_length = 1;
+		break;
+		// Add cases for other PIDs as needed
+
+	default:
+		// Send negative response for unsupported PIDs
+		//payload c
+		uint8_t neg_response[1] = { OBD2_ERR_SUBFUNCTION_NOT_SUPPORTED }; // Sub-function not supported
+		TOBD2_Data OBD2Data = { 0 };
+		TOBD2_Data_Init(&OBD2Data, OBD2_ERR_NEGATIVE_RESPONSE,	OBD2_SERVICE_CURRENT_DATA, neg_response, 1);
+		OBD_SendLongResponse(&OBD2Data);
+		return -1;
+	}
+
+	TOBD2_Data OBD2Data = { 0 };
+	TOBD2_Data_Init(&OBD2Data, OBD2_SERVICE_CURRENT_DATA, pid, response_data, data_length);
+	OBD_SendLongResponse(&OBD2Data);
+	return 0;
+}
 
 /**
   * @brief Process incoming OBD-II request
   */
-int OBD2_ProcessRequest(CAN_RxHeaderTypeDef *rx_header, uint8_t *rx_data) {
+int OBD2_ProcessRequest(CAN_RxHeaderTypeDef *rx_header, uint8_t *rx_data)
+{
     // Check if this is an OBD-II request
     if (rx_header->StdId != OBD2_REQUEST_ID) {
         return -1;
@@ -213,88 +305,46 @@ int OBD2_ProcessRequest(CAN_RxHeaderTypeDef *rx_header, uint8_t *rx_data) {
 
     uint8_t service_id = rx_data[1];
     uint8_t pid = rx_data[2];
+    int Err = 0;
 
-    switch (service_id) {
-        case OBD2_SERVICE_CURRENT_DATA:
-            switch (pid) {
-				case OBD2_PID_SUPPORTED: {
-					uint8_t data[4];
-					data[0] = OBD2_SUPPORTED_0;
-					data[1] = OBD2_SUPPORTED_1;
-					data[2] = OBD2_SUPPORTED_2;
-					data[3] = OBD2_SUPPORTED_3;
-					OBD2_SendResponse(service_id, pid, data, 4);
-					break;
-				}
-                case OBD2_PID_ENGINE_LOAD: {
-                    uint8_t data = (uint8_t)(vehicle.engine_load * 2.55f);
-                    OBD2_SendResponse(service_id, pid, &data, 1);
-                    break;
-                }
-                case OBD2_PID_COOLANT_TEMP: {
-                    uint8_t data = vehicle.coolant_temp + 40;
-                    OBD2_SendResponse(service_id, pid, &data, 1);
-                    break;
-                }
-                case OBD2_PID_ENGINE_RPM: {
-                    uint16_t rpm = (uint16_t)(vehicle.engine_rpm / 0.25f);
-                    uint8_t data[2] = { (uint8_t)(rpm >> 8), (uint8_t)rpm };
-                    OBD2_SendResponse(service_id, pid, data, 2);
-                    break;
-                }
-                case OBD2_PID_VEHICLE_SPEED: {
-                    OBD2_SendResponse(service_id, pid, &vehicle.vehicle_speed, 1);
-                    break;
-                }
-                case OBD2_PID_THROTTLE_POSITION: {
-                    OBD2_SendResponse(service_id, pid, &vehicle.throttle_position, 1);
-                    break;
-                }
-                case OBD2_PID_FUEL_LEVEL: {
-                    OBD2_SendResponse(service_id, pid, &vehicle.fuel_level, 1);
-                    break;
-                }
+	switch (service_id) {
+	case OBD2_SERVICE_CURRENT_DATA:
+		Err = OBD2_HandleCurrentData(pid);
+		break;
 
-                //Vehicle Identification Number (VIN)
-				case OBD2_PID_VIN: {
-					uint8_t vin[17] = "1HGBH41JXMN109186"; // Example VIN
-					OBD_SendLongResponse(vin, 17);
-					break;
-				}
+	case OBD2_SERVICE_DIAG_TROUBLE_CODES:
+		Err = OBD2_HandleTroubleCodes();
+		break;
 
-                // Add more PIDs as needed
-                default:
-                    // Send negative response
-                    uint8_t data[3] = {0x7F, service_id, 0x11}; // Service not supported
-                    OBD2_SendResponse(0x7F, service_id, data, 3);
-                    break;
-            }
-            break;
+	case OBD2_SERVICE_VEHICLE_INFO:
+		Err = OBD2_HandleVehicleInfo(pid);
+		break;
 
-            case OBD2_SERVICE_DIAG_TROUBLE_CODES:
-                OBD2_HandleTroubleCodes();
-                break;
+		// Add other services as needed
+	default:
+		// Send negative response
+		uint8_t data[1] = { OBD2_ERR_SERVICE_NOT_SUPPORTED }; // Service not supported
+		OBD2_SendResponse(OBD2_ERR_NEGATIVE_RESPONSE, service_id, data, 1);
+		Err = -1;
+		break;
+	}
 
-            case OBD2_SERVICE_VEHICLE_INFO:
-                OBD2_HandleVehicleInfo(pid);
-                break;
-
-        // Add other services as needed
-        default:
-            // Send negative response
-            uint8_t data[3] = {0x7F, service_id, 0x11}; // Service not supported
-            OBD2_SendResponse(0x7F, service_id, data, 3);
-            break;
-    }
+	if(Err)
+	{
+		if (OBD2.PrintLevel > 0)
+			printf("Error handling service 0x%02X, PID 0x%02X: %d\r\n",
+					service_id, pid, Err);
+	}
 
     NReq++;
-    return 0;
+    return Err;
 }
 
 /**
   * @brief Send OBD-II response
   */
-void OBD2_SendResponse(uint8_t service_id, uint8_t pid, uint8_t *data, uint8_t data_len) {
+void OBD2_SendResponse(uint8_t service_id, uint8_t pid, uint8_t *data, uint8_t data_len)
+{
     uint32_t tx_mailbox;
 
     // Prepare response header
@@ -321,9 +371,34 @@ void OBD2_SendResponse(uint8_t service_id, uint8_t pid, uint8_t *data, uint8_t d
 
 }
 
-// === TX (send >8B ISO-TP frame) ===
-void OBD_SendLongResponse(uint8_t *data, uint16_t len)
+
+void OBD2_SendNegativeResponse(uint8_t service_id, uint8_t error_code) {
+	uint8_t data[1] = { error_code }; // Error code
+	OBD2_SendResponse(OBD2_ERR_NEGATIVE_RESPONSE, service_id, data, 1);
+}
+//============================================================================================
+int HAL_CAN1_AddTxMessage(char* Title, const CAN_TxHeaderTypeDef *pHeader,
+                                       const uint8_t aData[], uint32_t *pTxMailbox)
 {
+	int Err = HAL_CAN_AddTxMessage(&hcan1, pHeader, aData, pTxMailbox);
+	if (Err)
+	{
+		if(OBD2.PrintLevel > 0)
+		   printf("%s Error: %d\r\n", Title, Err);
+		return Err;
+	}
+
+	if(OBD2.PrintLevel > 2)
+	   PrintPaket("Tx", pHeader->StdId, aData, pHeader->DLC);
+
+	return Err;
+
+}
+//============================================================================================
+// === TX (send >8B ISO-TP frame) ===
+int OBD_SendLongResponse(TOBD2_Data *pOBD2Data)
+{
+	int Err;
     CAN_TxHeaderTypeDef txh;
     uint8_t buf[8];
     uint32_t mbx;
@@ -333,19 +408,29 @@ void OBD_SendLongResponse(uint8_t *data, uint16_t len)
     txh.RTR   = CAN_RTR_DATA;
     txh.DLC   = 8;
 
+    uint8_t *data = (uint8_t*) pOBD2Data;
+    uint16_t len = pOBD2Data->Len;
+
     if (len <= 7) {
         // Single frame
         buf[0] = len;
         memcpy(&buf[1], data, len);
-        HAL_CAN_AddTxMessage(&hcan1, &txh, buf, &mbx);
-        return;
+        Err = HAL_CAN1_AddTxMessage("Single Frame",&txh, buf, &mbx);
+        return Err;
     }
 
-    // First Frame - Long Frame
+    if(OBD2.PrintLevel > 0)
+       printf("Sending Long Response: Service=0x%02X, PID=0x%02X, Len=%d\r\n", pOBD2Data->service_id, pOBD2Data->pid, len);
+
+    // Long Frame - First Frame
     buf[0] = 0x10 | ((len >> 8) & 0x0F);  // high nibble=0x1 (FF), low=high 4 bits of len
     buf[1] = len & 0xFF;
     memcpy(&buf[2], data, 6);             // 6 bytes fit in FF
-    HAL_CAN_AddTxMessage(&hcan1, &txh, buf, &mbx);
+    Err = HAL_CAN1_AddTxMessage("First Frame", &txh, buf, &mbx);
+
+    if (Err) {
+		return Err;
+    }
 
     // Wait for Flow Control (from tester) - normally should check FIFO
     HAL_Delay(2);
@@ -358,11 +443,17 @@ void OBD_SendLongResponse(uint8_t *data, uint16_t len)
         uint8_t chunk = (len - offset > 7) ? 7 : (len - offset);
         memcpy(&buf[1], &data[offset], chunk);
         if (chunk < 7) memset(&buf[1+chunk], 0, 7-chunk); // pad
-        HAL_CAN_AddTxMessage(&hcan1, &txh, buf, &mbx);
+        Err = HAL_CAN1_AddTxMessage("CFrame", &txh, buf, &mbx);
+        if(Err)
+        	{
+			return Err;
+		    }
         offset += chunk;
         sn++;
         HAL_Delay(2); // inter-frame delay (~ separation time)
     }
+
+    return 0;
 }
 
 /**
@@ -441,24 +532,25 @@ void OBD2_SimulateData(void) {
 
 }
 
-
+//=====================================================================
 
 // CAN Receive Callback
 void HAL_CAN_RxFifo0MsgPendingCallback(CAN_HandleTypeDef *hcan) {
-    if (hcan == &hcan1) {
+	if (hcan != &hcan1)
+		return;  // Only handle messages for our CAN instance
 
+	HAL_CAN_GetRxMessage(hcan, CAN_RX_FIFO0, &rx_header, rx_data);
+	if (OBD2.PrintLevel > 1)
+		PrintPaket("RX", rx_header.StdId, rx_data, rx_header.DLC);
 
-        HAL_CAN_GetRxMessage(hcan, CAN_RX_FIFO0, &rx_header, rx_data);
-        int Err = OBD2_ProcessRequest(&rx_header, rx_data);
+	int Err = OBD2_ProcessRequest(&rx_header, rx_data);
 
+	if (Err)
+	{
+		if (OBD2.PrintLevel > 0)
+		    printf("Request Error: %d\r\n", Err);
+	}
 
-        if(Err);
-//        	printf("Request Error: %d\r\n");
-//        else
-//        	printf("Request %x OK\r\n", rx_data[2]);
-
-
-    }
 }
 
 //===========================================================================================================
@@ -495,7 +587,7 @@ void Send_OBD2_Request(uint8_t pid) {
 
 void Delay(uint32_t Ms)
 {
-	uint32_t X = Ms*100000;
+	uint32_t X = Ms*100000/50;  //100 = 5sec
 	//while(X--);
 	while(HAL_CAN_GetTxMailboxesFreeLevel(&hcan1) < 3)
 	{
@@ -578,6 +670,8 @@ void Print_Simulator_Status(void) {
     // Print header
     printf("========================================\r\n");
     printf("      OBD-II Simulator for STM32F4      \r\n");
+    printf("      Version: 1.0.0                    \r\n");
+    printf("      Copyright 17/4/2026               \r\n");
     printf("========================================\r\n\n");
 
     // Print CAN bus configuration
@@ -646,6 +740,16 @@ void Handle_UART_Command(uint8_t cmd)
             printf("Send Testing Requests\r\n");
             break;
 
+        case '0':
+        	printf("Resetting CAN1\r\n");
+        	HAL_CAN_ErrorCallback(&hcan1);
+        	break;
+
+        case 'p':
+        	OBD2.PrintLevel = (OBD2.PrintLevel + 1) % 8;  // Cycle through 0-3;
+        	printf("Print Level: %02X\r\n", OBD2.PrintLevel);
+        	break;
+
         case 'h':  // Help
             printf("\nAvailable Commands:\r\n");
             printf("  s - Show status\r\n");
@@ -653,6 +757,7 @@ void Handle_UART_Command(uint8_t cmd)
             printf("  d - Toggle dynamic simulation\r\n");
             printf("  h - Show this help\r\n");
             printf("  t - sending OBD2 samples\r\n");
+            printf("  p - print OBD2 req/res\r\n");
             break;
 
         default:
@@ -665,5 +770,17 @@ void OBD2_Short_Print()
 {
     printf("Thr: %d, RPM= %d, Temp= %d\r\n", vehicle.throttle_position, vehicle.engine_rpm, vehicle.coolant_temp);
 }
+//===============================================================================================
+void HAL_CAN_ErrorCallback(CAN_HandleTypeDef *hcan)
+{
+	// Optional: handle errors; try to recover from BUS-OFF
+	if (HAL_CAN_GetError(hcan) & HAL_CAN_ERROR_BOF)
+	{
+		printf("CAN1 Bus is OFF. Reseted.\r\n");
 
+		HAL_CAN_Stop(hcan);
+		HAL_Delay(10);
+		HAL_CAN_Start(hcan);
+	}
+}
 

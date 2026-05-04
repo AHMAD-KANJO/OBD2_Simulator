@@ -49,6 +49,20 @@
 #define OBD2_PID_ODOMETER     		   0xA6  // Odometer - 4 bytes (custom PID)
 #define OBD2_PID_DTC                   0x01  // Diagnostic Trouble Codes - variable length
 
+//define Negative Response Codes
+#define OBD2_ERR_NEGATIVE_RESPONSE 0x7F
+#define OBD2_ERR_GENERAL_REJECT 0x10
+#define OBD2_ERR_SERVICE_NOT_SUPPORTED 0x11
+#define OBD2_ERR_SUBFUNCTION_NOT_SUPPORTED 0x12
+#define OBD2_ERR_INCORRECT_MESSAGE_LENGTH_OR_INVALID_FORMAT 0x13
+
+#define OBD2_ERR_INCORRECT_OR_UNSUPPORTED_PARMETER 0x14
+#define OBD2_ERR_BUSY_REPEAT_REQUEST 0x21
+#define OBD2_ERR_CONDITIONS_NOT_CORRECT 0x22
+#define OBD2_ERR_REQUEST_OUT_OF_RANGE 0x31
+#define OBD2_ERR_SECURITY_ACCESS_DENIED 0x33
+
+
 //Supported pid in 0x00 data
 #define OBD2_SUPPORTED_0 ((1 << (OBD2_PID_ENGINE_LOAD-1)) | (1 << (OBD2_PID_COOLANT_TEMP-1)) | (1 << (OBD2_PID_SHORT_TERM_FUEL_TRIM-1)) | \
 		(1 << (OBD2_PID_LONG_TERM_FUEL_TRIM-1)) )
@@ -59,6 +73,39 @@
 #define OBD2_SUPPORTED_2 ((1 << (OBD2_PID_THROTTLE_POSITION-17)) | (1 << (OBD2_PID_O2_VOLTAGE-17)) )
 #define OBD2_SUPPORTED_3 (0)
 
+// Simulated vehicle data
+typedef struct {
+    float engine_load;          // Percentage (0-100)
+    uint8_t coolant_temp;       // Degrees Celsius (-40 to 215)
+    int8_t short_term_fuel_trim; // Percentage (-100 to 99.22)
+    int8_t long_term_fuel_trim;  // Percentage (-100 to 99.22)
+    uint16_t engine_rpm;        // RPM (0-16383.75)
+    uint8_t vehicle_speed;      // km/h (0-255)
+    uint8_t intake_air_temp;    // Degrees Celsius (-40 to 215)
+    float maf_air_flow;         // g/s (0-655.35)
+    uint8_t throttle_position;  // Percentage (0-100)
+    float o2_voltage;           // Volts (0-1.275)
+    uint16_t fuel_pressure;     // kPa (0-765)
+    uint8_t fuel_level;         // Percentage (0-100)
+    uint8_t barometric_pressure; // kPa (0-255)
+    float control_module_voltage; // Volts (0-65.535)
+    uint8_t ambient_air_temp;   // Degrees Celsius (-40 to 215)
+
+    // Extended parameters
+    uint64_t engine_total_hours;    // Engine running time in seconds
+    uint32_t odometer_km;           // Odometer in kilometers
+    uint32_t dtc_codes[4];          // Stored DTC codes
+    uint8_t dtc_count;              // Number of active DTCs
+
+} VehicleData;
+
+//OBD2 Payload
+typedef struct TOBD2_Data{
+	uint8_t service_id;
+	uint8_t pid;
+	uint8_t Data[255];
+	uint8_t Len;
+}TOBD2_Data;
 
 /*
 #define OBD2_SUPPORTED_4 ((1 << (OBD2_PID_ENGINE_LOAD-1)) | (1 << (OBD2_PID_COOLANT_TEMP-1)) | (1 << (OBD2_PID_SHORT_TERM_FUEL_TRIM-1)) | \
@@ -77,11 +124,18 @@ void OBD2_SimulateData(void);
 void Send_OBD2_Request(uint8_t pid);
 void Print_Simulator_Status();
 void Handle_UART_Command(uint8_t cmd);
-void OBD_SendLongResponse(uint8_t *data, uint16_t len);
+
+int OBD_SendLongResponse(TOBD2_Data *pOBD2Data);
 
 //used for debug
 void Send_Test_Requests();
 extern int Do_Send_Test;
+
+
+
+// CAN error callback
+void HAL_CAN_ErrorCallback(CAN_HandleTypeDef *hcan);
+
 
 #endif /* CAN_OBD2_H */
 

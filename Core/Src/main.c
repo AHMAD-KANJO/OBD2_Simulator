@@ -133,6 +133,8 @@ int main(void)
 		  Do_Send_Test = 0;
 		  Send_Test_Requests();
 	  }
+
+	  TxPacketList_Send();
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */

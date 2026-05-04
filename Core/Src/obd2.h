@@ -28,7 +28,11 @@
 #define OBD2_SERVICE_PERM_DTCS          0x0A
 
 // OBD-II Parameter IDs (PIDs)
-#define OBD2_PID_SUPPORTED             0x00   // Supported PIDs 0x01-0x20 bitmap
+#define OBD2_PID_SUPPORTED              0x00    // Supported PIDs 0x01-0x20 bitmap
+#define OBD2_PID_SUPPORTED2             0x20   // Supported PIDs 0x21-0x40 bitmap
+#define OBD2_PID_SUPPORTED3             0x40   // Supported PIDs 0x41-0x60 bitmap
+#define OBD2_PID_SUPPORTED4             0x60   // Supported PIDs 0x61-0x80 bitmap
+
 #define OBD2_PID_VIN 		           0x02   //Vehicle Identification Number (VIN)
 #define OBD2_PID_ENGINE_LOAD           0x04
 #define OBD2_PID_COOLANT_TEMP          0x05
@@ -119,7 +123,7 @@ typedef struct TOBD2_Data{
 // Function prototypes
 void OBD2_Init(void);
 int OBD2_ProcessRequest(CAN_RxHeaderTypeDef *rx_header, uint8_t *rx_data);
-void OBD2_SendResponse(uint8_t service_id, uint8_t pid, uint8_t *data, uint8_t data_len);
+int OBD2_PushResponse(uint8_t service_id, uint8_t pid, uint8_t *data, uint8_t data_len);
 void OBD2_SimulateData(void);
 void Send_OBD2_Request(uint8_t pid);
 void Print_Simulator_Status();
@@ -131,7 +135,7 @@ int OBD_SendLongResponse(TOBD2_Data *pOBD2Data);
 void Send_Test_Requests();
 extern int Do_Send_Test;
 
-
+void TxPacketList_Send();
 
 // CAN error callback
 void HAL_CAN_ErrorCallback(CAN_HandleTypeDef *hcan);

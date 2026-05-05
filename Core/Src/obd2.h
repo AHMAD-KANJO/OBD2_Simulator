@@ -83,7 +83,9 @@ typedef struct {
 	int PrintLevel;            //0=none, 1=errors only, 2=basic info, 3=verbose debug
 	int Do_Send_Test;          //If 1, the simulator will send a series of test requests to itself on startup to demonstrate functionality. Set to 0 to skip test requests.
 	int dynamic_simulation;    //If 1, the simulator will update values over time to simulate a running vehicle. If 0, values will remain static.
-	uint32_t NReq;             //Number of requests processed
+	int IgnoreFC;                //If 0, the simulator will wait for Flow Control (FC) frames from the tester before sending consecutive frames in a long response. If 0, it will send all frames without waiting (not compliant with ISO-TP, but useful for testing).
+	uint32_t NRx,NReq;             //Number of requests processed
+	uint32_t NErr;             //Number of frame Errors (e.g. invalid format, unsupported PID)
 	struct{
 	CAN_RxHeaderTypeDef header;
 	uint8_t data[8];
@@ -107,16 +109,19 @@ extern TOBD2 OBD2;
 */
 
 // Function prototypes
-void Print_Screen(void);
+void Print_SIM_Screen(void);
 void OBD2_Init(void);
 int OBD2_ProcessRequest(CAN_RxHeaderTypeDef *rx_header, uint8_t *rx_data);
 int OBD2_PushResponse(uint8_t service_id, uint8_t pid, uint8_t *data, uint8_t data_len);
+void OBD2_SendNegativeResponse(uint8_t service_id, uint8_t error_code);
 void OBD2_SimulateData(void);
 void Send_OBD2_Request(uint8_t pid);
 void Print_Simulator_Status();
 void Handle_UART_Command(uint8_t cmd);
 
 int OBD_SendLongResponse(TOBD2_Data *pOBD2Data);
+
+int HAL_CAN1_AddTxMessage(char* Title, const CAN_TxHeaderTypeDef *pHeader, const uint8_t aData[], uint32_t *pTxMailbox);
 
 //used for debug
 void Send_Test_Requests();

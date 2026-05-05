@@ -36,6 +36,8 @@ typedef struct {
 
 extern VehicleData vehicle;
 
+void Print_SIM_Screen(void);
+
 void Print_Simulator_Status(void);
 
 void OBD2_SimulateData(void);

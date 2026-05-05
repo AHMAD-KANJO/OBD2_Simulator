@@ -13,23 +13,12 @@
 #include <stm32f4xx_hal.h>
 #include "TxList.h"
 #include "sim.h"
+#include "log.h"
 
 extern CAN_HandleTypeDef hcan1;  //defined in main.c
 
-TOBD2 OBD2 = {1, 1, 0, 0};
+TOBD2 OBD2 = {1, 1, 0, 1, 0};
 
-//=========================================================================
-void Print_Screen(void) {
-    // Clear terminal (optional)
-    printf("\033[2J\033[H");  // ANSI escape codes to clear screen
-
-    // Print header
-    printf("========================================\r\n");
-    printf("      OBD-II Simulator for STM32F4      \r\n");
-    printf("      Version: 1.0.1                    \r\n");
-    printf("      Copyright 4/5/2026               \r\n");
-    printf("========================================\r\n\n");
-}
 
 //============================================================================================
 // Wrapper for HAL_CAN_AddTxMessage with logging
@@ -39,11 +28,11 @@ int HAL_CAN1_AddTxMessage(char* Title, const CAN_TxHeaderTypeDef *pHeader,
 	int Err = HAL_CAN_AddTxMessage(&hcan1, pHeader, aData, pTxMailbox);
 	if (Err)
 	{
-		if(OBD2.PrintLevel > 0)
-		   printf("%s Error: %d\r\n", Title, Err);
+		PRINT_ERROR("%s Err: %d\r\n", Title, Err);
 		return Err;
 	}
 
+	//PRINT_DEBUG("%s: StdId=0x%03X, DLC=%d, Data=", Title, pHeader->StdId, pHeader->DLC);
 	if(OBD2.PrintLevel > 2)
 	   PrintPaket("Tx", pHeader->StdId, aData, pHeader->DLC);
 
@@ -290,9 +279,8 @@ int OBD2_HandleCurrentData(uint8_t pid)
 
 	default:
 		// Send negative response for unsupported PIDs
-		//payload c
-		uint8_t neg_response[1] = { OBD2_ERR_SUBFUNCTION_NOT_SUPPORTED }; // Sub-function not supported
-		OBD2_PushResponse(OBD2_ERR_NEGATIVE_RESPONSE,	OBD2_SERVICE_CURRENT_DATA, neg_response, 1);
+		OBD2_SendNegativeResponse(OBD2_SERVICE_CURRENT_DATA, OBD2_ERR_SUBFUNCTION_NOT_SUPPORTED);
+
 		return -1;
 	}
 
@@ -306,16 +294,26 @@ int OBD2_HandleCurrentData(uint8_t pid)
 int OBD2_ProcessRequest(CAN_RxHeaderTypeDef *rx_header, uint8_t *rx_data)
 {
     // Check if this is an OBD-II request
+    OBD2.NRx++;
+
     if (rx_header->StdId != OBD2_REQUEST_ID) {
+    	PRINT_DEBUG("Received non-OBD2 message with StdId=0x%03X\r\n", rx_header->StdId);
         return -1;
     }
 
+	OBD2.NReq++;
+
     // Minimum OBD-II request is 3 bytes: #bytes, mode, PID
-    if (rx_header->DLC < 3) {
+    uint8_t Len = rx_data[0];
+    uint8_t service_id = rx_data[1];
+    if (Len < 2) {
+    	OBD2_SendNegativeResponse(service_id, OBD2_ERR_INCORRECT_MESSAGE_LENGTH_OR_INVALID_FORMAT);
+    	if(OBD2.PrintLevel > 0)
+    		PrintPaket("Invalid OBD2 Request", rx_header->StdId, rx_data, Len + 1);
+    	OBD2.NErr++;
         return 1;
     }
 
-    uint8_t service_id = rx_data[1];
     uint8_t pid = rx_data[2];
     int Err = 0;
 
@@ -335,21 +333,17 @@ int OBD2_ProcessRequest(CAN_RxHeaderTypeDef *rx_header, uint8_t *rx_data)
 		// Add other services as needed
 	default:
 		// Send negative response
-		uint8_t data[1] = { OBD2_ERR_SERVICE_NOT_SUPPORTED }; // Service not supported
-		OBD2_PushResponse(OBD2_ERR_NEGATIVE_RESPONSE, service_id, data, 1);
-		//OBD2_SendResponse(OBD2_ERR_NEGATIVE_RESPONSE, service_id, data, 1);
+		OBD2_SendNegativeResponse(service_id, OBD2_ERR_SERVICE_NOT_SUPPORTED);
 		Err = -1;
 		break;
 	}
 
 	if(Err)
 	{
-		if (OBD2.PrintLevel > 0)
-			printf("Error handling service 0x%02X, PID 0x%02X: %d\r\n",
-					service_id, pid, Err);
+		OBD2.NErr++;
+		PRINT_ERROR("Error handling service 0x%02X, PID 0x%02X: %d\r\n", service_id, pid, Err);
 	}
 
-	OBD2.NReq++;
     return Err;
 }
 
@@ -361,8 +355,7 @@ int OBD2_PushResponse(uint8_t service_id, uint8_t pid, uint8_t *data, uint8_t da
 {
 	TOBD2_Data *pOBD2Data = TTxPacketList_GetEmpty();
 	if (pOBD2Data == NULL) {
-		if (OBD2.PrintLevel > 0)
-			printf("Response buffer full, cannot push response\r\n");
+		PRINT_ERROR("Response buffer full, cannot push response\r\n");
 		return -1; // Buffer full
 	}
 
@@ -402,73 +395,6 @@ void OBD2_SendNegativeResponse(uint8_t service_id, uint8_t error_code) {
 	OBD2_PushResponse(OBD2_ERR_NEGATIVE_RESPONSE, service_id, data, 1);
 }
 
-//============================================================================================
-// === TX (send >8B ISO-TP frame) ===
-int OBD_SendLongResponse(TOBD2_Data *pOBD2Data)
-{
-	int Err;
-    CAN_TxHeaderTypeDef txh;
-    uint8_t* buf = OBD2.TxPacket.data;
-    uint32_t mbx;
-
-    OBD2.TxPacket.header.StdId = OBD2_RESPONSE_ID;    // ECU response ID
-    OBD2.TxPacket.header.IDE   = CAN_ID_STD;
-    OBD2.TxPacket.header.RTR   = CAN_RTR_DATA;
-    OBD2.TxPacket.header.DLC   = 8;
-
-    uint8_t *data = (uint8_t*) pOBD2Data;
-    uint16_t len = pOBD2Data->Len;
-
-    if (len <= 7) {
-        // Single frame
-        buf[0] = len;
-        memcpy(&buf[1], data, len);
-        Err = HAL_CAN1_AddTxMessage("Single Frame",&txh, buf, &mbx);
-        return Err;
-    }
-
-    if(OBD2.PrintLevel > 2)
-    {
-    	PrintPaket("Long Response", pOBD2Data->service_id, data, len);
-    }
-
-
-    // Long Frame - First Frame
-    buf[0] = 0x10 | ((len >> 8) & 0x0F);  // high nibble=0x1 (FF), low=high 4 bits of len
-    buf[1] = len & 0xFF;
-    memcpy(&buf[2], data, 6);             // 6 bytes fit in FF
-    Err = HAL_CAN1_AddTxMessage("First Frame", &OBD2.TxPacket.header, buf, &mbx);
-
-    if (Err) {
-		return Err;
-    }
-
-    // Wait for Flow Control (from tester) - normally should check FIFO
-    HAL_Delay(2);
-
-    // Consecutive Frames
-    uint8_t sn = 1;
-    uint16_t offset = 6;
-    while (offset < len) {
-        buf[0] = 0x20 | (sn & 0x0F);      // 0x2n
-        uint8_t chunk = (len - offset > 7) ? 7 : (len - offset);
-        memcpy(&buf[1], &data[offset], chunk);
-        if (chunk < 7) memset(&buf[1+chunk], 0, 7-chunk); // pad
-        Err = HAL_CAN1_AddTxMessage("CFrame", &OBD2.TxPacket.header, buf, &mbx);
-        if(Err)
-        	{
-			return Err;
-		    }
-        offset += chunk;
-        sn++;
-        if(OBD2.PrintLevel > 2)
-           PrintPaket("CFrame", OBD2.TxPacket.header.StdId, buf, chunk+1);
-        HAL_Delay(2); // inter-frame delay (~ separation time)
-    }
-
-    return 0;
-}
-
 //=====================================================================
 
 // CAN Receive Callback
@@ -484,8 +410,7 @@ void HAL_CAN_RxFifo0MsgPendingCallback(CAN_HandleTypeDef *hcan) {
 
 	if (Err)
 	{
-		if (OBD2.PrintLevel > 0)
-		    printf("Request Error: %d\r\n", Err);
+		PRINT_ERROR("Error processing OBD2 request: %d\r\n", Err);
 	}
 
 }
@@ -496,27 +421,9 @@ void HAL_CAN_RxFifo0MsgPendingCallback(CAN_HandleTypeDef *hcan) {
   * @param pid The Parameter ID to request
   */
 void Send_OBD2_Request(uint8_t pid) {
-    CAN_TxHeaderTypeDef tx_header;
-    uint8_t tx_data[8];
-    uint32_t tx_mailbox;
-
-    // Prepare CAN header
-    tx_header.StdId = OBD2_REQUEST_ID;
-    tx_header.ExtId = 0;
-    tx_header.IDE = CAN_ID_STD;
-    tx_header.RTR = CAN_RTR_DATA;
-    tx_header.DLC = 8;  // Standard OBD-II request length
-    tx_header.TransmitGlobalTime = DISABLE;
-
-    // Prepare OBD-II request data
-    tx_data[0] = 0x02;  // Number of additional bytes
-    tx_data[1] = 0x01;  // Service 01 (Current data)
-    tx_data[2] = pid;    // PID to request
-    memset(&tx_data[3], 0x55, 5); // Padding
-
-    // Send request
-    HAL_CAN1_AddTxMessage("OBD2 Request", &tx_header, tx_data, &tx_mailbox);
-
+    uint8_t response_data[5] = {0x55,0x55,0x55,0x55,0x55};
+    uint8_t data_length = 5;
+	OBD2_PushResponse(OBD2_SERVICE_CURRENT_DATA, pid, response_data, data_length);
 }
 
 void Delay(uint32_t Ms)
@@ -631,6 +538,11 @@ void Handle_UART_Command(uint8_t cmd)
         	printf("Print Level: %02X\r\n", OBD2.PrintLevel);
         	break;
 
+        case 'f':  // Toggle Ignoring Flow Control (FC) frames
+            	OBD2.IgnoreFC = !OBD2.IgnoreFC;
+            	printf("Flow Control %s\r\n", OBD2.IgnoreFC ? "IGNORED (non-compliant)" : "ENABLED (compliant)");
+        	break;
+
         case 'h':  // Help
             printf("\nAvailable Commands:\r\n");
             printf("  s - Show status\r\n");
@@ -639,6 +551,7 @@ void Handle_UART_Command(uint8_t cmd)
             printf("  h - Show this help\r\n");
             printf("  t - sending OBD2 samples\r\n");
             printf("  p - print OBD2 req/res\r\n");
+            printf("  f - Toggle ignoring Flow Control frames\r\n");
             printf("  0 - Reset CAN1 (simulate bus-off recovery)\r\n");
             break;
 
@@ -652,7 +565,9 @@ void Handle_UART_Command(uint8_t cmd)
 void OBD2_Transaction_Print(void)
 {
     // Print last transaction
-    printf("Transactions: %ld\r\n", OBD2.NReq);
+	int ErrPercent = (100*OBD2.NErr+1)/(OBD2.NReq+1);
+	long NonOBD2 = OBD2.NRx - OBD2.NReq;
+    printf("Transactions: %ld, Err: %ld(%d%%), Other: %ld\r\n", OBD2.NReq, OBD2.NErr, ErrPercent, NonOBD2);
     if(OBD2.NReq == 0)
     	return;
 

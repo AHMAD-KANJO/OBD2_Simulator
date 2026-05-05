@@ -12,6 +12,7 @@
 #include <stm32f4xx_hal.h>
 #include <stdio.h>
 #include "sim.h"
+#include "log.h"
 
 //============================================================================
 VehicleData vehicle = {
@@ -39,17 +40,22 @@ VehicleData vehicle = {
 
 
 //=========================================================================
-void Print_Simulator_Status(void) {
+void Print_SIM_Screen(void) {
     // Clear terminal (optional)
     printf("\033[2J\033[H");  // ANSI escape codes to clear screen
 
     // Print header
     printf("========================================\r\n");
     printf("      OBD-II Simulator for STM32F4      \r\n");
-    printf("      Version: 1.0.0                    \r\n");
-    printf("      Copyright 17/4/2026               \r\n");
+    printf("      Version: 1.0.1                    \r\n");
+    printf("      Copyright 4/5/2026               \r\n");
     printf("========================================\r\n\n");
+}
 
+
+//=========================================================================
+void Print_Simulator_Status(void)
+{
 
     // Print simulator status
     printf("Simulator Status:\r\n");
@@ -144,7 +150,8 @@ void OBD2_SimulateData(void) {
         if (rand() % 100 == 0) {
             // Generate random DTC (P0xxx format)
             vehicle.dtc_codes[vehicle.dtc_count++] = 0x1000 + (rand() % 0x0FFF);
-            printf("New DTC generated: P%04X\r\n", (uint16_t) vehicle.dtc_codes[vehicle.dtc_count-1]);
+            PRINT_WARN("New DTC generated: P%04X", (uint16_t) vehicle.dtc_codes[vehicle.dtc_count-1]);
+            //printf("New DTC generated: P%04X\r\n", (uint16_t) vehicle.dtc_codes[vehicle.dtc_count-1]);
         }
     }
 

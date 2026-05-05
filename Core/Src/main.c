@@ -118,7 +118,7 @@ int main(void)
 
 
   // Send welcome message
-  Print_Screen();
+  Print_SIM_Screen();
 
   /* USER CODE END 2 */
 

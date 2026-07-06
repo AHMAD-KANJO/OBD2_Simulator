@@ -15,6 +15,7 @@
 // OBD-II CAN IDs (11-bit)
 #define OBD2_REQUEST_ID    0x7DF  // Broadcast request ID
 #define OBD2_RESPONSE_ID   0x7E8  // ECU response ID
+#define OBD2_FLOWCONTROL_ID   0x7E0  // ECU FC ID
 
 // OBD-II Service IDs
 #define OBD2_SERVICE_CURRENT_DATA       0x01

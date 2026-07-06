@@ -105,9 +105,9 @@ void OBD2_Init(void) {
     filter.FilterBank = 0;
     filter.FilterMode = CAN_FILTERMODE_IDMASK;
     filter.FilterScale = CAN_FILTERSCALE_32BIT;
-    filter.FilterIdHigh = OBD2_REQUEST_ID << 5; // STDID[10:0] shifted left by 5
+    filter.FilterIdHigh = 0; // OBD2_REQUEST_ID << 5; // STDID[10:0] shifted left by 5
     filter.FilterIdLow = 0;
-    filter.FilterMaskIdHigh = 0x7FF << 5; // Match all 11 bits
+    filter.FilterMaskIdHigh = 0; //0x7C0 << 5; // Match 0x7DF (11 bits) for OBD-II requests
     filter.FilterMaskIdLow = 0;
     filter.FilterFIFOAssignment = CAN_FILTER_FIFO0;
     filter.FilterActivation = ENABLE;
@@ -310,10 +310,20 @@ int OBD2_ProcessRequest(CAN_RxHeaderTypeDef *rx_header, uint8_t *rx_data)
 
 	OBD2.NReq++;
 
+
+	if((rx_data[0] & 0xF0) >= 0x30)
+	{
+		//This is a flow control for multiple frames
+		PRINT_DEBUG("Received Flow Control frame, ignoring\r\n");  //we may process it in the future if we implement flow control
+
+		return 0;
+	}
+
+
     // Minimum OBD-II request is 3 bytes: #bytes, mode, PID
-    uint8_t Len = rx_data[0];
+    uint8_t Len = rx_data[0] & 0x0F; // Mask out the MSB (ISO-TP);
     uint8_t service_id = rx_data[1];
-    if (Len < 2) {
+    if (Len == 0) {
     	OBD2_SendNegativeResponse(service_id, OBD2_ERR_INCORRECT_MESSAGE_LENGTH_OR_INVALID_FORMAT);
     	if(OBD2.PrintLevel > 0)
     		PrintPaket("Invalid OBD2 Request", rx_header->StdId, rx_data, Len + 1);

@@ -50,7 +50,7 @@ static int OBD_WaitForFlowControl(TFlowControl *pFC, uint32_t timeout_ms)
             if (HAL_CAN_GetRxMessage(&hcan1, CAN_RX_FIFO0, &rxh, rxbuf) == HAL_OK) {
 
                 // Validate: must be from tester ID and be a single frame with FC
-                if (rxh.StdId == OBD2_REQUEST_ID && rxh.DLC >= 3) {
+                if (rxh.StdId == OBD2_FLOWCONTROL_ID && rxh.DLC >= 3) {
 
                     // Check PCI nibble: 0x3 = Flow Control
                     if ((rxbuf[0] & 0xF0) == 0x30) {
@@ -65,6 +65,7 @@ static int OBD_WaitForFlowControl(TFlowControl *pFC, uint32_t timeout_ms)
                         return 0; // Success
                     }
                 }
+                PRINT_DEBUG("Ignore non-FC frame or invalid ID, %x[%d]\r\n", rxh.StdId, rxh.DLC);
             }
         }
 
@@ -101,7 +102,9 @@ FC_WAIT_LOOP:
         return -2; // FC timeout/abort
     }
 
+    //HAL_CAN_DeactivateNotification(&hcan1, CAN_IT_RX_FIFO0_MSG_PENDING); // Disable RX interrupt
     int Err = OBD_WaitForFlowControl(pfc, FC_TIMEOUT_MS);
+    //HAL_CAN_ActivateNotification(&hcan1, CAN_IT_RX_FIFO0_MSG_PENDING); // Enable RX interrupt
     if (Err != 0) {
     	PRINT_DEBUG("FC: Timeout waiting for Flow Control (retry %d/%d)\r\n", fcRetryCount + 1, FC_RETRY_MAX);
         return -1; // Timeout
@@ -166,10 +169,14 @@ int OBD_SendLongResponse(TOBD2_Data *pOBD2Data)
     buf[1] = len & 0xFF;                   // low byte of len
     memcpy(&buf[2], data, 6);              // 6 bytes payload in FF
 
+    HAL_CAN_DeactivateNotification(&hcan1, CAN_IT_RX_FIFO0_MSG_PENDING); // Disable RX interrupt
+
     Err = HAL_CAN1_AddTxMessage("First Frame", &OBD2.TxPacket.header, buf, &mbx);
     if (Err) {
-        return Err;
+        HAL_CAN_ActivateNotification(&hcan1, CAN_IT_RX_FIFO0_MSG_PENDING); // Enable RX interrupt
+       return Err;
     }
+
 
     // === WAIT FOR FLOW CONTROL (CTS) ======================================
     fc.BS = 0; // Default to no block size limit
@@ -177,7 +184,9 @@ int OBD_SendLongResponse(TOBD2_Data *pOBD2Data)
     //if(!OBD2.IgnoreFC) {
 		FC_WAIT_LOOP:
 		Err = OBD_FlowControl(&fc);
-		if ((Err == -3) || (Err && !OBD2.IgnoreFC)) { // Ignore FC if configured
+	     HAL_CAN_ActivateNotification(&hcan1, CAN_IT_RX_FIFO0_MSG_PENDING); // Enable RX interrupt
+	    if ((Err == -3) || (Err && !OBD2.IgnoreFC))
+	    { // Ignore FC if configured
 			return Err; // Timeout or abort
 		}
     //}
@@ -211,7 +220,7 @@ int OBD_SendLongResponse(TOBD2_Data *pOBD2Data)
         // Send CF
         Err = HAL_CAN1_AddTxMessage("CFrame", &OBD2.TxPacket.header, buf, &mbx);
         if (Err) {
-            return Err;
+            break; // Exit on error;
         }
 
         if (OBD2.PrintLevel > 3) {
@@ -229,6 +238,11 @@ int OBD_SendLongResponse(TOBD2_Data *pOBD2Data)
             }
         }
     }
+
+    if (Err) {
+                return Err;
+            }
+
 
     if (OBD2.PrintLevel > 3)
         PRINT_DEBUG("Long response complete, %d bytes sent\r\n", len);

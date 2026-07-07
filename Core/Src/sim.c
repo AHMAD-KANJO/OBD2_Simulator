@@ -149,7 +149,7 @@ void OBD2_SimulateData(void) {
     if ((now % 60000) < 100 && vehicle.dtc_count < 4) {
         if (rand() % 100 == 0) {
             // Generate random DTC (P0xxx format)
-            vehicle.dtc_codes[vehicle.dtc_count++] = 0x1000 + (rand() % 0x0FFF);
+            vehicle.dtc_codes[vehicle.dtc_count++] = 0x0 << 14 + (rand() & 0x1FFF);
             PRINT_WARN("New DTC generated: P%04X", (uint16_t) vehicle.dtc_codes[vehicle.dtc_count-1]);
             //printf("New DTC generated: P%04X\r\n", (uint16_t) vehicle.dtc_codes[vehicle.dtc_count-1]);
         }

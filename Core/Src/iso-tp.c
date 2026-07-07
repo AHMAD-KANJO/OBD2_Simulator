@@ -28,7 +28,7 @@ typedef struct {
 } TFlowControl;
 
 // Timeout and retry constants
-#define FC_TIMEOUT_MS       1000    // Max time to wait for FC frame
+#define FC_TIMEOUT_MS       20    // Max time to wait for FC frame
 #define FC_RETRY_MAX        3       // Max retries on Wait or timeout
 #define FC_POLL_INTERVAL_MS   1       // Poll interval for FC reception
 
@@ -50,7 +50,7 @@ static int OBD_WaitForFlowControl(TFlowControl *pFC, uint32_t timeout_ms)
             if (HAL_CAN_GetRxMessage(&hcan1, CAN_RX_FIFO0, &rxh, rxbuf) == HAL_OK) {
 
                 // Validate: must be from tester ID and be a single frame with FC
-                if (rxh.StdId == OBD2_REQUEST_ID && rxh.DLC >= 3) {
+                if (rxh.StdId == OBD2_FLOWCONTROL_ID && rxh.DLC >= 3) {
 
                     // Check PCI nibble: 0x3 = Flow Control
                     if ((rxbuf[0] & 0xF0) == 0x30) {
@@ -65,10 +65,11 @@ static int OBD_WaitForFlowControl(TFlowControl *pFC, uint32_t timeout_ms)
                         return 0; // Success
                     }
                 }
+                PRINT_DEBUG("Ignore non-FC frame or invalid ID, %x[%d]\r\n", rxh.StdId, rxh.DLC);
             }
         }
 
-        HAL_Delay(FC_POLL_INTERVAL_MS);
+        //HAL_Delay(FC_POLL_INTERVAL_MS);
     }
 
     return -1; // Timeout
@@ -97,13 +98,15 @@ int OBD_FlowControl(TFlowControl* pfc)
     // === WAIT FOR FLOW CONTROL (CTS) ======================================
 FC_WAIT_LOOP:
     if (fcRetryCount >= FC_RETRY_MAX) {
-    	PRINT_ERROR("FC: Max retries exceeded (%d), aborting transmission\n", FC_RETRY_MAX);
+    	PRINT_DEBUG("FC: Max retries exceeded (%d), aborting transmission\r\n", FC_RETRY_MAX);
         return -2; // FC timeout/abort
     }
 
+    //HAL_CAN_DeactivateNotification(&hcan1, CAN_IT_RX_FIFO0_MSG_PENDING); // Disable RX interrupt
     int Err = OBD_WaitForFlowControl(pfc, FC_TIMEOUT_MS);
+    //HAL_CAN_ActivateNotification(&hcan1, CAN_IT_RX_FIFO0_MSG_PENDING); // Enable RX interrupt
     if (Err != 0) {
-    	PRINT_ERROR("FC: Timeout waiting for Flow Control (retry %d/%d)\n", fcRetryCount + 1, FC_RETRY_MAX);
+    	PRINT_DEBUG("FC: Timeout waiting for Flow Control (retry %d/%d)\r\n", fcRetryCount + 1, FC_RETRY_MAX);
         return -1; // Timeout
     }
 
@@ -111,20 +114,20 @@ FC_WAIT_LOOP:
     switch (pfc->FS & 0x0F) {
 
         case 0x00: // 0x30 = Continue To Send (CTS)
-        	PRINT_INFO("FC: CTS received, BS=%d, STmin=0x%02X\n", pfc->BS, pfc->STmin);
+        	PRINT_DEBUG("FC: CTS received, BS=%d, STmin=0x%02X\r\n", pfc->BS, pfc->STmin);
             break;
 
         case 0x01: // 0x31 = Wait
-        	PRINT_INFO("FC: Wait received, retry %d/%d\n", fcRetryCount + 1, FC_RETRY_MAX);
+        	PRINT_DEBUG("FC: Wait received, retry %d/%d\r\n", fcRetryCount + 1, FC_RETRY_MAX);
             fcRetryCount++;
             goto FC_WAIT_LOOP; // Wait for next FC frame
 
         case 0x02: // 0x32 = Overflow/Abort
-        	PRINT_ERROR("FC: Overflow/Abort received from tester\n");
+        	PRINT_DEBUG("FC: Overflow/Abort received from tester\r\n");
             return -3; // Tester aborted
 
         default:
-        	PRINT_ERROR("FC: Invalid Flow Status 0x%02X\n", pfc->FS);
+        	PRINT_DEBUG("FC: Invalid Flow Status 0x%02X\r\n", pfc->FS);
             return -4; // Invalid FS
     }
 
@@ -157,7 +160,7 @@ int OBD_SendLongResponse(TOBD2_Data *pOBD2Data)
         return Err;
     }
 
-    if (OBD2.PrintLevel > 2) {
+    if (OBD2.PrintLevel > 3) {
         PrintPaket("Long Response", pOBD2Data->service_id, data, len);
     }
 
@@ -166,21 +169,27 @@ int OBD_SendLongResponse(TOBD2_Data *pOBD2Data)
     buf[1] = len & 0xFF;                   // low byte of len
     memcpy(&buf[2], data, 6);              // 6 bytes payload in FF
 
+    HAL_CAN_DeactivateNotification(&hcan1, CAN_IT_RX_FIFO0_MSG_PENDING); // Disable RX interrupt
+
     Err = HAL_CAN1_AddTxMessage("First Frame", &OBD2.TxPacket.header, buf, &mbx);
     if (Err) {
-        return Err;
+        HAL_CAN_ActivateNotification(&hcan1, CAN_IT_RX_FIFO0_MSG_PENDING); // Enable RX interrupt
+       return Err;
     }
+
 
     // === WAIT FOR FLOW CONTROL (CTS) ======================================
     fc.BS = 0; // Default to no block size limit
     fc.STmin = 1; // Default to no separation time
-    if(!OBD2.IgnoreFC) {
+    //if(!OBD2.IgnoreFC) {
 		FC_WAIT_LOOP:
 		Err = OBD_FlowControl(&fc);
-		if (Err) {
+	     HAL_CAN_ActivateNotification(&hcan1, CAN_IT_RX_FIFO0_MSG_PENDING); // Enable RX interrupt
+	    if ((Err == -3) || (Err && !OBD2.IgnoreFC))
+	    { // Ignore FC if configured
 			return Err; // Timeout or abort
 		}
-    }
+    //}
     // === SEND CONSECUTIVE FRAMES =========================================
     uint8_t sn = 1;
     uint16_t offset = 6;
@@ -191,7 +200,7 @@ int OBD_SendLongResponse(TOBD2_Data *pOBD2Data)
 
         // Check Block Size (BS): if BS > 0, we must wait for FC after BS frames
         if (fc.BS > 0 && framesSent >= fc.BS) {
-            if (OBD2.PrintLevel > 2) {
+            if (OBD2.PrintLevel > 3) {
                 printf("FC: Block Size reached (%d), waiting for next FC\n", fc.BS);
             }
 
@@ -211,10 +220,10 @@ int OBD_SendLongResponse(TOBD2_Data *pOBD2Data)
         // Send CF
         Err = HAL_CAN1_AddTxMessage("CFrame", &OBD2.TxPacket.header, buf, &mbx);
         if (Err) {
-            return Err;
+            break; // Exit on error;
         }
 
-        if (OBD2.PrintLevel > 2) {
+        if (OBD2.PrintLevel > 3) {
             PrintPaket("CFrame", OBD2.TxPacket.header.StdId, buf, chunk + 1);
         }
 
@@ -230,7 +239,13 @@ int OBD_SendLongResponse(TOBD2_Data *pOBD2Data)
         }
     }
 
-    PRINT_DEBUG("Long response complete, %d bytes sent\r\n", len);
+    if (Err) {
+                return Err;
+            }
+
+
+    if (OBD2.PrintLevel > 3)
+        PRINT_DEBUG("Long response complete, %d bytes sent\r\n", len);
 
     return 0; // Success
 }

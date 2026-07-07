@@ -17,7 +17,12 @@
 
 extern CAN_HandleTypeDef hcan1;  //defined in main.c
 
-TOBD2 OBD2 = {1, 1, 0, 1, 0};
+TOBD2 OBD2 = {
+		.Do_Send_Test = 1,
+		.PrintLevel = 1,
+		.dynamic_simulation = 0,
+//		.IgnoreFC = 1,
+};
 
 
 //============================================================================================
@@ -88,6 +93,10 @@ uint32_t Get_CAN_BaudRate(CAN_HandleTypeDef *hcan) {
   * @brief Initialize OBD-II simulator
   */
 void OBD2_Init(void) {
+
+
+	OBD2.IgnoreFC = 1;  // Ignore Flow Control for testing purposes
+
     // Configure CAN filter for OBD-II messages
 	 uint32_t can_baudrate = Get_CAN_BaudRate(&hcan1);
 	printf("CAN Baudrate: %lu kbps\r\n", can_baudrate / 1000);
@@ -96,9 +105,9 @@ void OBD2_Init(void) {
     filter.FilterBank = 0;
     filter.FilterMode = CAN_FILTERMODE_IDMASK;
     filter.FilterScale = CAN_FILTERSCALE_32BIT;
-    filter.FilterIdHigh = OBD2_REQUEST_ID << 5; // STDID[10:0] shifted left by 5
+    filter.FilterIdHigh = 0; // OBD2_REQUEST_ID << 5; // STDID[10:0] shifted left by 5
     filter.FilterIdLow = 0;
-    filter.FilterMaskIdHigh = 0x7FF << 5; // Match all 11 bits
+    filter.FilterMaskIdHigh = 0; //0x7C0 << 5; // Match 0x7DF (11 bits) for OBD-II requests
     filter.FilterMaskIdLow = 0;
     filter.FilterFIFOAssignment = CAN_FILTER_FIFO0;
     filter.FilterActivation = ENABLE;
@@ -149,32 +158,7 @@ int OBD2_HandleVehicleInfo(uint8_t pid)
     uint8_t data_length = 0;
 
     switch (pid) {
-        case OBD2_PID_TIME: // Engine Total Hours (custom 0x7F)
-        {
-            uint64_t hours = vehicle.engine_total_hours / 3600; // Convert seconds to hours
 
-            data_length = 8;
-            for (int i = 0; i < data_length; i++) {
-                            response_data[i] = (hours >> (56 - i*8)) & 0xFF;
-                        }
-
-            break;
-        }
-
-        case OBD2_PID_ODOMETER: // Odometer (custom 0xA6)
-        {
-            data_length = 4;
-            for (int i = 0; i < data_length; i++) {
-                response_data[i] = (vehicle.odometer_km >> (24 - i*8)) & 0xFF;
-            }
-            break;
-        }
-
-        case OBD2_PID_DTC: // DTC Count and Details (custom 0x01)
-            response_data[0] = vehicle.dtc_count;
-            // Additional DTC info can be added here
-            data_length = 1;
-            break;
 
 		//Vehicle Identification Number (VIN)
 		case OBD2_PID_VIN: {
@@ -277,6 +261,29 @@ int OBD2_HandleCurrentData(uint8_t pid)
 		break;
 		// Add cases for other PIDs as needed
 
+    case OBD2_PID_TIME: // Engine Total Hours (custom 0x7F)
+    {
+        uint64_t hours = vehicle.engine_total_hours / 3600; // Convert seconds to hours
+
+        data_length = 8;
+        for (int i = 0; i < data_length; i++) {
+                        response_data[i] = (hours >> (56 - i*8)) & 0xFF;
+                    }
+
+        break;
+    }
+
+    case OBD2_PID_ODOMETER: // Odometer (custom 0xA6)
+    {
+        data_length = 4;
+        for (int i = 0; i < data_length; i++) {
+            response_data[i] = (vehicle.odometer_km >> (24 - i*8)) & 0xFF;
+        }
+        break;
+    }
+
+
+
 	default:
 		// Send negative response for unsupported PIDs
 		OBD2_SendNegativeResponse(OBD2_SERVICE_CURRENT_DATA, OBD2_ERR_SUBFUNCTION_NOT_SUPPORTED);
@@ -297,16 +304,26 @@ int OBD2_ProcessRequest(CAN_RxHeaderTypeDef *rx_header, uint8_t *rx_data)
     OBD2.NRx++;
 
     if (rx_header->StdId != OBD2_REQUEST_ID) {
-    	PRINT_DEBUG("Received non-OBD2 message with StdId=0x%03X\r\n", rx_header->StdId);
+    	PRINT_DEBUG("Received non-OBD2 message with StdId=0x%03lX\r\n", rx_header->StdId);
         return -1;
     }
 
 	OBD2.NReq++;
 
+
+	if((rx_data[0] & 0xF0) >= 0x30)
+	{
+		//This is a flow control for multiple frames
+		PRINT_DEBUG("Received Flow Control frame, ignoring\r\n");  //we may process it in the future if we implement flow control
+
+		return 0;
+	}
+
+
     // Minimum OBD-II request is 3 bytes: #bytes, mode, PID
-    uint8_t Len = rx_data[0];
+    uint8_t Len = rx_data[0] & 0x0F; // Mask out the MSB (ISO-TP);
     uint8_t service_id = rx_data[1];
-    if (Len < 2) {
+    if (Len == 0) {
     	OBD2_SendNegativeResponse(service_id, OBD2_ERR_INCORRECT_MESSAGE_LENGTH_OR_INVALID_FORMAT);
     	if(OBD2.PrintLevel > 0)
     		PrintPaket("Invalid OBD2 Request", rx_header->StdId, rx_data, Len + 1);
@@ -348,10 +365,10 @@ int OBD2_ProcessRequest(CAN_RxHeaderTypeDef *rx_header, uint8_t *rx_data)
 }
 
 
-/**  * @brief Push OBD-II response to transmission buffer
+/**  * @brief Push OBD-II packet to transmission buffer
  * @return 0 on success, -1 if buffer is full
  */
-int OBD2_PushResponse(uint8_t service_id, uint8_t pid, uint8_t *data, uint8_t data_len)
+int OBD2_PushRequest(uint8_t service_id, uint8_t pid, uint8_t *data, uint8_t data_len)
 {
 	TOBD2_Data *pOBD2Data = TTxPacketList_GetEmpty();
 	if (pOBD2Data == NULL) {
@@ -361,6 +378,15 @@ int OBD2_PushResponse(uint8_t service_id, uint8_t pid, uint8_t *data, uint8_t da
 
 	TOBD2_Data_Init(pOBD2Data, service_id, pid, data, data_len);
 	return 0;
+}
+
+/**  * @brief Push OBD-II response to transmission buffer
+ * @return 0 on success, -1 if buffer is full
+ */
+int OBD2_PushResponse(uint8_t service_id, uint8_t pid, uint8_t *data, uint8_t data_len)
+{
+	int Err = OBD2_PushRequest(service_id | 0x40, pid, data, data_len);
+	return Err;
 }
 
 /**
@@ -423,7 +449,7 @@ void HAL_CAN_RxFifo0MsgPendingCallback(CAN_HandleTypeDef *hcan) {
 void Send_OBD2_Request(uint8_t pid) {
     uint8_t response_data[5] = {0x55,0x55,0x55,0x55,0x55};
     uint8_t data_length = 5;
-	OBD2_PushResponse(OBD2_SERVICE_CURRENT_DATA, pid, response_data, data_length);
+	OBD2_PushRequest(OBD2_SERVICE_CURRENT_DATA, pid, response_data, data_length);
 }
 
 void Delay(uint32_t Ms)
@@ -444,13 +470,13 @@ void Send_Test_Requests()
 	uint32_t Ms = 100;
 	Send_OBD2_Request(0x11);   Delay(Ms);
 
-    OBD2_HandleVehicleInfo(OBD2_PID_ENGINE_LOAD);  Delay(Ms);
+    OBD2_HandleCurrentData(OBD2_PID_ENGINE_LOAD);  Delay(Ms);
 
-    OBD2_HandleVehicleInfo(OBD2_PID_COOLANT_TEMP);  Delay(Ms);
-    OBD2_HandleVehicleInfo(OBD2_PID_ENGINE_RPM);  Delay(Ms);
-    OBD2_HandleVehicleInfo(OBD2_PID_VEHICLE_SPEED);  Delay(Ms);
-    OBD2_HandleVehicleInfo(OBD2_PID_THROTTLE_POSITION);  Delay(Ms);
-    OBD2_HandleVehicleInfo(OBD2_PID_FUEL_LEVEL);  Delay(Ms);
+    OBD2_HandleCurrentData(OBD2_PID_COOLANT_TEMP);  Delay(Ms);
+    OBD2_HandleCurrentData(OBD2_PID_ENGINE_RPM);  Delay(Ms);
+    OBD2_HandleCurrentData(OBD2_PID_VEHICLE_SPEED);  Delay(Ms);
+    OBD2_HandleCurrentData(OBD2_PID_THROTTLE_POSITION);  Delay(Ms);
+    OBD2_HandleCurrentData(OBD2_PID_FUEL_LEVEL);  Delay(Ms);
 
     OBD2_HandleVehicleInfo(OBD2_PID_TIME);  Delay(Ms);
 

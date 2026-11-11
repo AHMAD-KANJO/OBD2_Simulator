@@ -8,6 +8,8 @@
 #ifndef SRC_SIM_H_
 #define SRC_SIM_H_
 
+#include <stdint.h>
+
 // Simulated vehicle data
 typedef struct {
     float engine_load;          // Percentage (0-100)
@@ -27,10 +29,13 @@ typedef struct {
     uint8_t ambient_air_temp;   // Degrees Celsius (-40 to 215)
 
     // Extended parameters
-    uint64_t engine_total_hours;    // Engine running time in seconds
+    uint64_t engine_total_sec;    // Engine running time in seconds
     uint32_t odometer_km;           // Odometer in kilometers
     uint32_t dtc_codes[4];          // Stored DTC codes
     uint8_t dtc_count;              // Number of active DTCs
+
+    uint32_t Samples; // Number of samples
+    uint32_t last_update; // Timestamp of the last update
 
 } VehicleData;
 
@@ -41,5 +46,7 @@ void Print_SIM_Screen(void);
 void Print_Simulator_Status(void);
 
 void OBD2_SimulateData(void);
+
+void Toyota_Corolla_SendFrames();
 
 #endif /* SRC_SIM_H_ */

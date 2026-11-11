@@ -143,9 +143,20 @@ int OBD_SendLongResponse(TOBD2_Data *pOBD2Data)
     uint32_t mbx;
     TFlowControl fc;
 
-    OBD2.TxPacket.header.StdId = OBD2_RESPONSE_ID;    // ECU response ID
     OBD2.TxPacket.header.IDE   = CAN_ID_STD;
     OBD2.TxPacket.header.RTR   = CAN_RTR_DATA;
+
+    //Raw Packet: if IsUID is set, send as raw packet without ISO-TP framing
+    if (pOBD2Data->IsUID)
+    {
+    	OBD2.TxPacket.header.StdId = pOBD2Data->StdId;    // Use provided StdId for raw packet
+    	OBD2.TxPacket.header.DLC   = pOBD2Data->Len;    // Use provided length;
+        Err = HAL_CAN1_AddTxMessage("Raw Frame", &OBD2.TxPacket.header, pOBD2Data->Data, &mbx);
+        return Err;
+    }
+
+    //All other packets are sent as ISO-TP frames with Flow Control handling
+    OBD2.TxPacket.header.StdId = OBD2_RESPONSE_ID;    // ECU response ID
     OBD2.TxPacket.header.DLC   = 8;
 
     uint8_t *data = (uint8_t*) pOBD2Data;

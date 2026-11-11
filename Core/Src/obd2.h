@@ -85,6 +85,7 @@ typedef struct {
 	int Do_Send_Test;          //If 1, the simulator will send a series of test requests to itself on startup to demonstrate functionality. Set to 0 to skip test requests.
 	int dynamic_simulation;    //If 1, the simulator will update values over time to simulate a running vehicle. If 0, values will remain static.
 	int IgnoreFC;                //If 0, the simulator will wait for Flow Control (FC) frames from the tester before sending consecutive frames in a long response. If 0, it will send all frames without waiting (not compliant with ISO-TP, but useful for testing).
+	int IsToyotaCorolla;        //If 1, the simulator will send Toyota Corolla specific frames in addition to standard OBD-II frames.
 	uint32_t NRx,NReq;             //Number of requests processed
 	uint32_t NErr;             //Number of frame Errors (e.g. invalid format, unsupported PID)
 	struct{

@@ -23,6 +23,7 @@
 /* USER CODE BEGIN Includes */
 #include <stdio.h>
 #include "obd2.h"
+#include "sim.h"
 
 /* USER CODE END Includes */
 
@@ -127,6 +128,8 @@ int main(void)
   while (1)
   {
 	  OBD2_SimulateData();
+  	  if(OBD2.IsToyotaCorolla)
+  		Toyota_Corolla_SendFrames();
 
 	  if(OBD2.Do_Send_Test)
 	  {

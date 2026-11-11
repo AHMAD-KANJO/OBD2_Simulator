@@ -11,7 +11,7 @@
 #include "obd2.h"
 #include <stm32f4xx_hal.h>
 //#include "TxList.h"
-//#include "sim.h"
+#include "uds.h"
 #include "log.h"
 
 extern CAN_HandleTypeDef hcan1;  //defined in main.c
@@ -65,7 +65,7 @@ static int OBD_WaitForFlowControl(TFlowControl *pFC, uint32_t timeout_ms)
                         return 0; // Success
                     }
                 }
-                PRINT_DEBUG("Ignore non-FC frame or invalid ID, %x[%d]\r\n", rxh.StdId, rxh.DLC);
+                PRINT_DEBUG("Ignore non-FC frame or invalid ID, %lx[%ld]\r\n", rxh.StdId, rxh.DLC);
             }
         }
 
@@ -133,10 +133,150 @@ FC_WAIT_LOOP:
 
    return 0;
 }
+
+// ============================================================================================
+// Modified: Send Long Response with Dynamic CAN ID Selection for OBD2 and UDS Protocols
+// ============================================================================================
+int OBD_SendLongResponse(TOBD2_Data *pOBD2Data)
+{
+    int Err;
+    uint8_t* buf = OBD2.TxPacket.data;
+    uint32_t mbx;
+    TFlowControl fc;
+
+    OBD2.TxPacket.header.IDE   = CAN_ID_STD;
+    OBD2.TxPacket.header.RTR   = CAN_RTR_DATA;
+
+    // Raw Packet: if IsUID is set, send as raw packet without ISO-TP framing
+    if (pOBD2Data->IsUID)
+    {
+        OBD2.TxPacket.header.StdId = pOBD2Data->StdId;    // Use provided StdId for raw packet
+        OBD2.TxPacket.header.DLC   = pOBD2Data->Len;      // Use provided length;
+        Err = HAL_CAN1_AddTxMessage("Raw Frame", &OBD2.TxPacket.header, pOBD2Data->Data, &mbx);
+        return Err;
+    }
+
+    /* --- التعديل الجوهري: تحديد الـ CAN ID ديناميكياً بناءً على خدمة الـ UDS أو الـ OBD2 --- */
+    // الردود الإيجابية لـ UDS تبدأ بـ (SID + 0x40)، والرد السلبي لـ UDS هو 0x7F
+    if (pOBD2Data->service_id == 0x50 ||  // 0x10 + 0x40 (Session Control Positive)
+        pOBD2Data->service_id == 0x62 ||  // 0x22 + 0x40 (Read Data By ID Positive)
+        pOBD2Data->service_id == 0x67 ||  // 0x27 + 0x40 (Security Access Positive)
+        pOBD2Data->service_id == 0x7E ||  // 0x3E + 0x40 (Tester Present Positive)
+        pOBD2Data->service_id == 0x7F)    // 0x7F (UDS Negative Response)
+    {
+        OBD2.TxPacket.header.StdId = UDS_RESPONSE_ID;    // إرسال الرد على معرف الـ UDS (0x7E8)
+    }
+    else
+    {
+        OBD2.TxPacket.header.StdId = OBD2_RESPONSE_ID;   // إرسال الرد على معرف الـ OBD2 القياسي (0x7E8 أو 0x7E9)
+    }
+    /* ---------------------------------------------------------------------------------- */
+
+    OBD2.TxPacket.header.DLC   = 8;
+
+    uint8_t *data = (uint8_t*) pOBD2Data;
+    uint16_t len = pOBD2Data->Len;
+    memset(buf, 0, 8); // Clear buffer
+
+    // --- Single Frame (len <= 7) -----------------------------------------
+    if (len <= 7) {
+        buf[0] = len;
+        memcpy(&buf[1], data, len);
+        Err = HAL_CAN1_AddTxMessage("Single Frame", &OBD2.TxPacket.header, buf, &mbx);
+        return Err;
+    }
+
+    if (OBD2.PrintLevel > 3) {
+        PrintPaket("Long Response", pOBD2Data->service_id, data, len);
+    }
+
+    // --- First Frame (FF) ------------------------------------------------
+    buf[0] = 0x10 | ((len >> 8) & 0x0F);  // PCI=0x1, high nibble of len
+    buf[1] = len & 0xFF;                   // low byte of len
+    memcpy(&buf[2], data, 6);              // 6 bytes payload in FF
+
+    HAL_CAN_DeactivateNotification(&hcan1, CAN_IT_RX_FIFO0_MSG_PENDING); // Disable RX interrupt
+
+    Err = HAL_CAN1_AddTxMessage("First Frame", &OBD2.TxPacket.header, buf, &mbx);
+    if (Err) {
+        HAL_CAN_ActivateNotification(&hcan1, CAN_IT_RX_FIFO0_MSG_PENDING); // Enable RX interrupt
+        return Err;
+    }
+
+    // === WAIT FOR FLOW CONTROL (CTS) ======================================
+    fc.BS = 0; // Default to no block size limit
+    fc.STmin = 1; // Default to no separation time
+
+    FC_WAIT_LOOP:
+    Err = OBD_FlowControl(&fc);
+    HAL_CAN_ActivateNotification(&hcan1, CAN_IT_RX_FIFO0_MSG_PENDING); // Enable RX interrupt
+    if ((Err == -3) || (Err && !OBD2.IgnoreFC))
+    { // Ignore FC if configured
+        return Err; // Timeout or abort
+    }
+
+    // === SEND CONSECUTIVE FRAMES =========================================
+    uint8_t sn = 1;
+    uint16_t offset = 6;
+    uint8_t framesSent = 0;
+    uint32_t stminDelay = OBD_CalcSTminDelay(fc.STmin);
+
+    while (offset < len) {
+
+        // Check Block Size (BS): if BS > 0, we must wait for FC after BS frames
+        if (fc.BS > 0 && framesSent >= fc.BS) {
+            if (OBD2.PrintLevel > 3) {
+                printf("FC: Block Size reached (%d), waiting for next FC\n", fc.BS);
+            }
+            goto FC_WAIT_LOOP; // Go wait for next FC
+        }
+
+        // Build Consecutive Frame
+        buf[0] = 0x20 | (sn & 0x0F);      // PCI=0x2, Sequence Number
+        uint8_t chunk = (len - offset > 7) ? 7 : (len - offset);
+        memcpy(&buf[1], &data[offset], chunk);
+
+        // Pad remaining bytes if needed
+        if (chunk < 7) {
+            memset(&buf[1 + chunk], 0, 7 - chunk);
+        }
+
+        // Send CF
+        Err = HAL_CAN1_AddTxMessage("CFrame", &OBD2.TxPacket.header, buf, &mbx);
+        if (Err) {
+            break; // Exit on error;
+        }
+
+        if (OBD2.PrintLevel > 3) {
+            PrintPaket("CFrame", OBD2.TxPacket.header.StdId, buf, chunk + 1);
+        }
+
+        offset += chunk;
+        sn = (sn + 1) & 0x0F;  // SN wraps 0-15
+        framesSent++;
+
+        // Apply separation time (STmin) from FC frame
+        if (offset < len) {  // Don't delay after last frame
+            if (stminDelay > 0) {
+                HAL_Delay(stminDelay);
+            }
+        }
+    }
+
+    if (Err) {
+        return Err;
+    }
+
+    if (OBD2.PrintLevel > 3)
+        PRINT_DEBUG("Long response complete, %d bytes sent\r\n", len);
+
+    return 0; // Success
+}
+
 //============================================================================================
 // Modified: Send Long Response with proper FC handling
 //============================================================================================
-int OBD_SendLongResponse(TOBD2_Data *pOBD2Data)
+int OBD_SendLongResponse_NoUDS(TOBD2_Data *pOBD2Data)
 {
     int Err;
     uint8_t* buf = OBD2.TxPacket.data;

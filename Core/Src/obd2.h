@@ -115,6 +115,7 @@ void Print_SIM_Screen(void);
 void OBD2_Init(void);
 int OBD2_ProcessRequest(CAN_RxHeaderTypeDef *rx_header, uint8_t *rx_data);
 int OBD2_PushResponse(uint8_t service_id, uint8_t pid, uint8_t *data, uint8_t data_len);
+int OBD2_PushRequest(uint8_t service_id, uint8_t pid, uint8_t *data, uint8_t data_len);
 void OBD2_SendNegativeResponse(uint8_t service_id, uint8_t error_code);
 void OBD2_SimulateData(void);
 void Send_OBD2_Request(uint8_t pid);

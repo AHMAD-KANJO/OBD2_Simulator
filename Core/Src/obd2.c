@@ -12,6 +12,7 @@
 #include "obd2.h"
 #include <stm32f4xx_hal.h>
 #include "TxList.h"
+#include "uds.h"
 #include "sim.h"
 #include "log.h"
 
@@ -58,6 +59,7 @@ void TxPacketList_Send()
 		OBD_SendLongResponse(packet);
 	}
 }
+
 //===================================================================================
 
 //uint32_t NReq = 0;
@@ -305,6 +307,39 @@ int OBD2_ProcessRequest(CAN_RxHeaderTypeDef *rx_header, uint8_t *rx_data)
     // Check if this is an OBD-II request
     OBD2.NRx++;
 
+	/* UDS supporting */
+	if (rx_header->StdId == UDS_REQUEST_ID)
+	{
+		OBD2.NReq++;
+		uint8_t len = rx_data[0] & 0x0F;
+		uint8_t service_id = rx_data[1];
+		int Err = 0;
+
+		switch(service_id) {
+			case UDS_SID_DIAG_CONTROL:
+				Err = UDS_HandleSessionControl(rx_data[2]);
+				break;
+			case UDS_SID_SECURITY_ACCESS:
+				Err = UDS_HandleSecurityAccess(rx_data[2], rx_data, len);
+				break;
+			case UDS_SID_READ_DATA_BY_ID: {
+				uint16_t did = (rx_data[2] << 8) | rx_data[3];
+				Err = UDS_HandleReadDataById(did);
+				break;
+			}
+			case UDS_SID_TESTER_PRESENT: {
+				uint8_t resp[2] = { (uint8_t)(UDS_SID_TESTER_PRESENT + 0x40), rx_data[2] };
+				OBD2_PushRequest(resp[0], 0x00, &resp[1], 1);  //Need to check payload is it 1 or 2 bytes?
+				break;
+			}
+			default:
+				UDS_SendNegativeResponse(service_id, 0x11); // Service Not Supported
+				Err = -1;
+				break;
+		}
+		return Err;
+	}
+
     if (rx_header->StdId != OBD2_REQUEST_ID) {
     	PRINT_DEBUG("Received non-OBD2 message with StdId=0x%03lX\r\n", rx_header->StdId);
         return -1;
@@ -543,7 +578,11 @@ void Handle_UART_Command(uint8_t cmd)
     case ' ':  // Status
             Print_Simulator_Status();
             OBD2_Transaction_Print();
+            printf("  [UDS State] Session: 0x%02X, Security: %s\r\n",
+                   uds_current_session, uds_security_unlocked ? "UNLOCKED" : "LOCKED");
             break;
+
+
 
         case 'r':  // Reset
             memset(&vehicle, 0, sizeof(VehicleData));

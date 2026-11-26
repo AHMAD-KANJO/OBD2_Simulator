@@ -56,3 +56,4 @@ dkms.conf
 Debug/
 .settings/language.settings.xml
 OBD2_Simulator Debug.cfg
+Win/OBD2_Sim/.vs/

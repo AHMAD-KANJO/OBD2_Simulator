@@ -168,8 +168,9 @@ int OBD2_HandleVehicleInfo(uint8_t pid)
 		case OBD2_PID_VIN: {
 
 			uint8_t vin[17] = "1HGBH41JXMN109186"; // Example VIN
-			data_length = 17;
-			memcpy(response_data, vin, 17);
+			data_length = 1+17;
+			memcpy(response_data, "\x01", 1);   //NODI (Number of Data Items)
+			memcpy(response_data+1, vin, 17);
 			PrintPaket("VIN", pid, response_data, data_length);
 			break;
 		}
@@ -258,6 +259,16 @@ int OBD2_HandleCurrentData(uint8_t pid)
 				/ 200);
 		data_length = 1;
 		break;
+	case OBD2_PID_OBDType: {
+		response_data[0] = (uint8_t) (0x01); // OBD-II
+		data_length = 1;
+		break;
+	}
+	case OBD2_PID_FuelType: {
+		response_data[0] = (uint8_t) (0x01); // Gasoline
+		data_length = 1;
+		break;
+	}
 	case OBD2_PID_LONG_TERM_FUEL_TRIM:
 		response_data[0] = (uint8_t) ((vehicle.long_term_fuel_trim + 100) * 255
 				/ 200);
@@ -565,10 +576,12 @@ void Send_Test_Requests()
 
 void PrintPaket(char* Title, uint32_t pid, const uint8_t* data, int Len)
 {
+	printf("\e[%dm", Title[0]=='R' ? 33 : 32);  //Yellow for RX, Green for TX);
 	printf("%s %x[%d]: ", Title, (uint16_t) pid, Len);
     for (int i = 0; i < Len; ++i)
     	printf("%x ", data[i]);
     printf("\r\n");
+    printf("\e[%dm", 37);
 }
 //===============================================================================================
 void Handle_UART_Command(uint8_t cmd)
@@ -620,6 +633,7 @@ void Handle_UART_Command(uint8_t cmd)
         	break;
 
         case 'h':  // Help
+        	printf("\e[%dm", 32);  //Green);
             printf("\nAvailable Commands:\r\n");
             printf("  s - Show status\r\n");
             printf("  r - Reset all values\r\n");
@@ -629,6 +643,7 @@ void Handle_UART_Command(uint8_t cmd)
             printf("  p - print OBD2 req/res\r\n");
             printf("  f - Toggle ignoring Flow Control frames\r\n");
             printf("  0 - Reset CAN1 (simulate bus-off recovery)\r\n");
+            printf("\e[%dm", 37);  //
             break;
 
         default:
@@ -648,8 +663,8 @@ void OBD2_Transaction_Print(void)
     	return;
 
     printf("Last Transaction:\r\n");
-    PrintPaket("  Rx", OBD2.RxPacket.header.StdId, OBD2.RxPacket.data, OBD2.RxPacket.header.DLC);
-    PrintPaket("  Tx", OBD2.TxPacket.header.StdId, OBD2.TxPacket.data, OBD2.TxPacket.header.DLC);
+    PrintPaket("\e[32m  Rx", OBD2.RxPacket.header.StdId, OBD2.RxPacket.data, OBD2.RxPacket.header.DLC);
+    PrintPaket("\e[37m  Tx", OBD2.TxPacket.header.StdId, OBD2.TxPacket.data, OBD2.TxPacket.header.DLC);
 
 }
 
@@ -685,7 +700,7 @@ void HAL_CAN_ErrorCallback(CAN_HandleTypeDef *hcan)
 	// Optional: handle errors; try to recover from BUS-OFF
 	if (HAL_CAN_GetError(hcan) & HAL_CAN_ERROR_BOF)
 	{
-		printf("CAN1 Bus is OFF. Reseted.\r\n");
+		printf("\e[31mCAN1 Bus is OFF. Reseted.\r\n\e[37m");
 
 		HAL_CAN_Stop(hcan);
 		HAL_Delay(10);

@@ -54,6 +54,9 @@
 #define OBD2_PID_TIME         		   0x7F  // Engine total hours - 8 bytes (custom PID)
 #define OBD2_PID_ODOMETER     		   0xA6  // Odometer - 4 bytes (custom PID)
 #define OBD2_PID_DTC                   0x01  // Diagnostic Trouble Codes - variable length
+#define OBD2_PID_OBDType               0x1C  //
+#define OBD2_PID_FuelType              0x51  //
+
 
 //define Negative Response Codes
 #define OBD2_ERR_NEGATIVE_RESPONSE 0x7F

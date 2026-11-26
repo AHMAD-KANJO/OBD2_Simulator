@@ -9,6 +9,7 @@ int main()
     Print_SIM_Screen();
 	OBD2_SimulateData();
 	Print_Simulator_Status();
+	return 0;
 }
 
 // Run program: Ctrl + F5 or Debug > Start Without Debugging menu
